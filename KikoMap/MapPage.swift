@@ -4,7 +4,7 @@ import CoreLocation
 
 // MARK: - 标注与覆盖层类型
 
-enum PlaceAnnotationKind {
+enum PlaceAnnotationKind: Equatable {
     case favorite
     case search
     case selected
