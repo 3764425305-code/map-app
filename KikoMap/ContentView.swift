@@ -564,7 +564,7 @@ struct ContentView: View {
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: Circle())
                     .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
-                    .shadow(color: Color(red: 0.02, green: 0.6, blue: 0.65).opacity(0.45), radius: 18, x: 0, y: 9)
+                    .shadow(color: KikoTheme.teal.opacity(0.45), radius: 18, x: 0, y: 9)
             }
             .buttonStyle(PressStyle())
         }
@@ -581,14 +581,13 @@ struct ContentView: View {
                     .font(.system(size: 21, weight: .semibold))
                 Text(label).font(.system(size: 12, weight: .semibold))
             }
-            .foregroundColor(tab == index ? Color(red: 0.05, green: 0.16, blue: 0.18) : Color.white.opacity(0.65))
+            .foregroundColor(tab == index ? Color.white : Color.white.opacity(0.65))
             .frame(width: 60, height: 54)
             .background {
                 if tab == index {
                     RoundedRectangle(cornerRadius: 27, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(red: 0.62, green: 0.98, blue: 0.85), Color(red: 0.45, green: 0.9, blue: 0.95)],
-                                             startPoint: .leading, endPoint: .trailing))
-                        .shadow(color: Color(red: 0.2, green: 0.9, blue: 0.75).opacity(0.4), radius: 10, x: 0, y: 4)
+                        .fill(KikoTheme.primaryGradient)
+                        .shadow(color: KikoTheme.mint.opacity(0.45), radius: 10, x: 0, y: 4)
                         .matchedGeometryEffect(id: "navHighlight", in: navNamespace)
                 }
             }

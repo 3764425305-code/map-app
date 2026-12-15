@@ -1,6 +1,6 @@
 import Foundation
 import CoreLocation
-import UIKit
+import SwiftUI
 
 struct PlaceItem: Codable, Identifiable, Equatable {
     var id: String
@@ -52,6 +52,80 @@ enum MapStyle: String, CaseIterable, Codable {
     }
 }
 
+
+/// 主题颜色：10 套，每套主色 + 渐变第二色
+enum ThemeColor: String, CaseIterable, Identifiable {
+    case mint = "薄荷绿"
+    case lakeBlue = "湖蓝"
+    case skyBlue = "天空蓝"
+    case purple = "紫色"
+    case grape = "葡萄紫"
+    case orange = "橙色"
+    case coral = "珊瑚红"
+    case pink = "粉色"
+    case deepTeal = "深青"
+    case darkGreen = "墨绿"
+
+    var id: String { rawValue }
+
+    var primary: Color {
+        switch self {
+        case .mint: return Color(red: 0.05, green: 0.78, blue: 0.62)
+        case .lakeBlue: return Color(red: 0.10, green: 0.55, blue: 0.95)
+        case .skyBlue: return Color(red: 0.25, green: 0.70, blue: 1.00)
+        case .purple: return Color(red: 0.55, green: 0.35, blue: 0.95)
+        case .grape: return Color(red: 0.45, green: 0.20, blue: 0.75)
+        case .orange: return Color(red: 0.98, green: 0.55, blue: 0.10)
+        case .coral: return Color(red: 0.98, green: 0.40, blue: 0.38)
+        case .pink: return Color(red: 0.98, green: 0.45, blue: 0.70)
+        case .deepTeal: return Color(red: 0.02, green: 0.50, blue: 0.55)
+        case .darkGreen: return Color(red: 0.08, green: 0.45, blue: 0.30)
+        }
+    }
+
+    var secondary: Color {
+        switch self {
+        case .mint: return Color(red: 0.02, green: 0.55, blue: 0.75)
+        case .lakeBlue: return Color(red: 0.05, green: 0.75, blue: 0.85)
+        case .skyBlue: return Color(red: 0.15, green: 0.55, blue: 0.95)
+        case .purple: return Color(red: 0.75, green: 0.35, blue: 0.85)
+        case .grape: return Color(red: 0.65, green: 0.25, blue: 0.65)
+        case .orange: return Color(red: 0.98, green: 0.35, blue: 0.15)
+        case .coral: return Color(red: 0.95, green: 0.25, blue: 0.45)
+        case .pink: return Color(red: 0.90, green: 0.35, blue: 0.85)
+        case .deepTeal: return Color(red: 0.02, green: 0.35, blue: 0.65)
+        case .darkGreen: return Color(red: 0.05, green: 0.60, blue: 0.45)
+        }
+    }
+
+    var gradient: LinearGradient {
+        LinearGradient(colors: [primary, secondary], startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// 地图标注/路线用的 UIColor 版本
+    var primaryUIColor: UIColor { UIColor(primary) }
+
+    /// 当前主题（读 UserDefaults，供 KikoTheme 静态访问；切换时 AppStore 发布变化带动界面刷新）
+    static var current: ThemeColor {
+        ThemeColor(rawValue: UserDefaults.standard.string(forKey: "themeColor") ?? "") ?? .mint
+    }
+}
+
+/// 导航语速三档
+enum SpeechRate: String, CaseIterable, Identifiable {
+    case slow = "慢"
+    case normal = "正常"
+    case fast = "快"
+    var id: String { rawValue }
+    var value: Float {
+        switch self {
+        case .slow: return 0.42
+        case .normal: return 0.52
+        case .fast: return 0.62
+        }
+    }
+}
+
 func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
     UIImpactFeedbackGenerator(style: style).impactOccurred()
 }
@@ -70,6 +144,10 @@ final class AppStore: ObservableObject {
     @Published var recents: [PlaceItem] { didSet { save(recents, key: "recents") } }
     @Published var tracks: [TrackRecord] { didSet { save(tracks, key: "tracks") } }
     @Published var offlineMode: Bool { didSet { defaults.set(offlineMode, forKey: "offlineMode") } }
+    @Published var theme: ThemeColor { didSet { defaults.set(theme.rawValue, forKey: "themeColor") } }
+    /// 导航语音标识，空字符串 = 系统默认普通话
+    @Published var voiceIdentifier: String { didSet { defaults.set(voiceIdentifier, forKey: "voiceIdentifier") } }
+    @Published var speechRate: SpeechRate { didSet { defaults.set(speechRate.rawValue, forKey: "speechRate") } }
 
     // 地图跳转（不持久化）
     @Published var focusPlace: PlaceItem?
@@ -105,6 +183,9 @@ final class AppStore: ObservableObject {
             tracks = decoded
         } else { tracks = [] }
         offlineMode = defaults.object(forKey: "offlineMode") as? Bool ?? false
+        theme = ThemeColor(rawValue: defaults.string(forKey: "themeColor") ?? "") ?? .mint
+        voiceIdentifier = defaults.string(forKey: "voiceIdentifier") ?? ""
+        speechRate = SpeechRate(rawValue: defaults.string(forKey: "speechRate") ?? "") ?? .normal
         if let saved = defaults.object(forKey: "firstUseDate") as? Date {
             firstUseDate = saved
         } else {

@@ -2,16 +2,18 @@ import SwiftUI
 import MapKit
 import CoreLocation
 
+/// 主题色入口：mint/teal/blue/primaryGradient 跟随「我的」页选的主题颜色。
+/// 计算属性每次读取当前主题；AppStore.theme 是 @Published，
+/// 观察 store 的页面（地图/我的/设备等）切换时整页刷新，子视图随之更新。
 enum KikoTheme {
-    static let mint = Color(red: 0.05, green: 0.78, blue: 0.62)
-    static let teal = Color(red: 0.02, green: 0.55, blue: 0.75)
+    static var mint: Color { ThemeColor.current.primary }
+    static var teal: Color { ThemeColor.current.secondary }
     static let ink = Color(red: 0.07, green: 0.16, blue: 0.18)
-    static let blue = Color(red: 0.04, green: 0.52, blue: 1)
-    static let primaryGradient = LinearGradient(
-        colors: [mint, teal], startPoint: .leading, endPoint: .trailing)
+    static var blue: Color { ThemeColor.current.secondary }
+    static var primaryGradient: LinearGradient { ThemeColor.current.gradient }
 }
 
-/// 主按钮：薄荷绿→蓝渐变
+/// 主按钮：主题渐变
 struct PrimaryButton: View {
     var title: String
     var icon: String? = nil

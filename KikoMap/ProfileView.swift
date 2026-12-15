@@ -17,14 +17,18 @@ struct ProfileView: View {
     @State private var deleteTarget: PlaceItem?
     @State private var showChangelog = false
     @State private var showClearHistory = false
+    @StateObject private var voicePreview = VoicePreviewPlayer()
+    @State private var voiceOptions: [VoiceOption] = VoiceCatalog.options()
 
     private let ink = Color(red: 0.07, green: 0.13, blue: 0.16)
-    private let mint = Color(red: 0.05, green: 0.78, blue: 0.62)
+    private var mint: Color { store.theme.primary }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 heroCard
+                themeSection
+                voiceSection
                 styleSection
                 favoritesSection
                 recentsSection
@@ -37,8 +41,11 @@ struct ProfileView: View {
             .padding(.top, 10)
         }
         .background(
-            LinearGradient(colors: [Color(red: 0.9, green: 0.97, blue: 0.94), Color(red: 0.94, green: 0.96, blue: 0.99)],
-                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            ZStack {
+                Color(red: 0.97, green: 0.98, blue: 0.98)
+                LinearGradient(colors: [store.theme.primary.opacity(0.16), store.theme.secondary.opacity(0.10)],
+                               startPoint: .top, endPoint: .bottom)
+            }.ignoresSafeArea()
         )
         .alert("修改昵称", isPresented: $showEditName) {
             TextField("昵称", text: $nameDraft)
@@ -96,7 +103,7 @@ struct ProfileView: View {
     // 渐变头图：头像昵称 + 编辑入口 + 数据条
     private var heroCard: some View {
         ZStack(alignment: .topTrailing) {
-            LinearGradient(colors: [Color(red: 0.04, green: 0.32, blue: 0.34), Color(red: 0.05, green: 0.55, blue: 0.62), Color(red: 0.1, green: 0.72, blue: 0.6)],
+            LinearGradient(colors: [store.theme.secondary, store.theme.primary],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             Circle().fill(Color.white.opacity(0.14)).frame(width: 190, height: 190)
                 .offset(x: 70, y: -90)
@@ -134,7 +141,7 @@ struct ProfileView: View {
             .padding(22)
         }
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-        .shadow(color: Color(red: 0.04, green: 0.45, blue: 0.5).opacity(0.35), radius: 26, x: 0, y: 14)
+        .shadow(color: store.theme.primary.opacity(0.35), radius: 26, x: 0, y: 14)
     }
 
     private var dividerLine: some View {
@@ -155,10 +162,10 @@ struct ProfileView: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 ZStack {
-                    LinearGradient(colors: [Color(red: 0.62, green: 0.98, blue: 0.85), Color(red: 0.3, green: 0.85, blue: 0.95)],
+                    LinearGradient(colors: [store.theme.primary, store.theme.secondary],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                     Text(String(store.nickname.prefix(1)))
-                        .font(.system(size: 34, weight: .bold)).foregroundColor(ink)
+                        .font(.system(size: 34, weight: .bold)).foregroundColor(.white)
                 }
             }
         }
@@ -173,6 +180,141 @@ struct ProfileView: View {
             Image(systemName: icon).font(.system(size: 15, weight: .bold)).foregroundColor(mint)
             Text(text).font(.system(size: 19, weight: .bold)).foregroundColor(ink)
         }
+    }
+
+
+    // 主题颜色：10 套色卡，两行排布，选中打勾
+    private var themeSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("主题颜色", icon: "paintbrush.fill")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
+                      spacing: 16) {
+                ForEach(ThemeColor.allCases) { theme in
+                    themeSwatch(theme)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 18)
+            .glassCard(radius: 26)
+        }
+    }
+
+    private func themeSwatch(_ theme: ThemeColor) -> some View {
+        let selected = store.theme == theme
+        return Button {
+            haptic()
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { store.theme = theme }
+        } label: {
+            VStack(spacing: 7) {
+                ZStack {
+                    Circle()
+                        .fill(LinearGradient(colors: [theme.primary, theme.secondary],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 52, height: 52)
+                        .shadow(color: theme.primary.opacity(0.45), radius: 10, x: 0, y: 5)
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                }
+                .overlay(Circle().stroke(selected ? theme.primary : Color.black.opacity(0.06),
+                                         lineWidth: selected ? 3 : 1)
+                    .frame(width: 60, height: 60))
+                Text(theme.rawValue)
+                    .font(.system(size: 13, weight: selected ? .bold : .medium))
+                    .foregroundColor(selected ? ink : .secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+
+    // 导航语音：系统中文语音 + 几个外语语音，可试听，语速三档
+    private var voiceSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("导航语音", icon: "speaker.wave.2.fill")
+            VStack(spacing: 0) {
+                HStack(spacing: 13) {
+                    rowIcon("gauge.with.needle.fill", mint)
+                    Text("语速").font(.system(size: 16)).foregroundColor(ink)
+                    Spacer()
+                    Picker("语速", selection: $store.speechRate) {
+                        ForEach(SpeechRate.allCases) { rate in
+                            Text(rate.rawValue).tag(rate)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 168)
+                    .onChange(of: store.speechRate) { _ in haptic() }
+                }
+                .padding(.horizontal, 15).padding(.vertical, 11)
+
+                Divider().padding(.leading, 66)
+                voiceRow(option: nil)
+                ForEach(voiceOptions) { option in
+                    Divider().padding(.leading, 66)
+                    voiceRow(option: option)
+                }
+            }
+            .glassCard(radius: 26)
+            Text("点一行选中并试听；没选过默认普通话。语音是系统自带的，不用下载。")
+                .font(.system(size: 13)).foregroundColor(.secondary)
+        }
+    }
+
+    private func voiceRow(option: VoiceOption?) -> some View {
+        let selected = store.voiceIdentifier == (option?.id ?? "")
+        return HStack(spacing: 13) {
+            Button {
+                haptic()
+                store.voiceIdentifier = option?.id ?? ""
+                voicePreview.preview(option, rate: store.speechRate)
+            } label: {
+                HStack(spacing: 13) {
+                    ZStack {
+                        Circle()
+                            .fill(selected ? AnyShapeStyle(KikoTheme.primaryGradient)
+                                           : AnyShapeStyle(Color.black.opacity(0.06)))
+                            .frame(width: 38, height: 38)
+                        Image(systemName: selected ? "checkmark" : "waveform")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(selected ? .white : .secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(option?.name ?? "系统默认")
+                                .font(.system(size: 16, weight: selected ? .bold : .regular))
+                                .foregroundColor(ink).lineLimit(1)
+                            if let quality = option?.qualityLabel {
+                                Text(quality)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(mint)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(mint.opacity(0.14), in: Capsule())
+                            }
+                        }
+                        Text(option?.languageLabel ?? "普通话")
+                            .font(.system(size: 13)).foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            Button {
+                haptic()
+                voicePreview.preview(option, rate: store.speechRate)
+            } label: {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 30))
+                    .foregroundColor(mint)
+                    .frame(width: 42, height: 44)
+            }
+            .buttonStyle(PressStyle())
+        }
+        .padding(.horizontal, 15).padding(.vertical, 9)
     }
 
     // 风格色卡：三张迷你地图预览
@@ -464,6 +606,8 @@ struct ChangelogView: View {
                         "测速小仪表 + 轨迹记录：距离、时长、平均速度",
                         "视频去水印加链接解析：粘贴链接去水印",
                         "修卡顿：搜索防抖、标注上限、定位节流",
+                        "主题颜色：10 套可选，「我的」页切换全 app 生效",
+                        "导航语音包：普通话/粤语/台湾腔等可选，可试听，语速三档",
                     ])
                     versionBlock(version: "1.2", date: "视频页", items: [
                         "底部导航加「视频」：地图 / 设备 / 视频 / 我的",

@@ -7,6 +7,7 @@ struct KikoMapApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .accentColor(store.theme.primary)
         }
     }
 }

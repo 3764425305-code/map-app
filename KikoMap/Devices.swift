@@ -170,7 +170,7 @@ struct DevicesView: View {
     @State private var deleting: CameraDevice?
 
     private let ink = Color(red: 0.07, green: 0.13, blue: 0.16)
-    private let mint = Color(red: 0.05, green: 0.72, blue: 0.58)
+    private var mint: Color { KikoTheme.mint }
 
     private var filtered: [CameraDevice] {
         store.devices.filter { device in
@@ -307,8 +307,7 @@ struct DevicesView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 21, weight: .bold)).foregroundColor(.white)
                     .frame(width: 50, height: 50)
-                    .background(LinearGradient(colors: [Color(red: 0.05, green: 0.78, blue: 0.62),
-                                                        Color(red: 0.02, green: 0.55, blue: 0.75)],
+                    .background(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .shadow(color: mint.opacity(0.4), radius: 12, x: 0, y: 6)
@@ -450,8 +449,7 @@ struct DevicesView: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             ZStack {
-                Circle().fill(LinearGradient(colors: [Color(red: 0.05, green: 0.78, blue: 0.62),
-                                                      Color(red: 0.02, green: 0.55, blue: 0.75)],
+                Circle().fill(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 84, height: 84)
                 Image(systemName: "video.fill").font(.system(size: 36)).foregroundColor(.white)
@@ -467,8 +465,7 @@ struct DevicesView: View {
                 Text("添加设备")
                     .font(.system(size: 17, weight: .bold)).foregroundColor(.white)
                     .padding(.horizontal, 30).frame(height: 52)
-                    .background(LinearGradient(colors: [Color(red: 0.05, green: 0.78, blue: 0.62),
-                                                        Color(red: 0.02, green: 0.55, blue: 0.75)],
+                    .background(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: Capsule())
                     .shadow(color: mint.opacity(0.4), radius: 14, x: 0, y: 7)
@@ -570,11 +567,10 @@ struct DeviceFormView: View {
                     Text("保存")
                         .font(.system(size: 18, weight: .bold)).foregroundColor(.white)
                         .frame(maxWidth: .infinity).frame(height: 56)
-                        .background(LinearGradient(colors: [Color(red: 0.05, green: 0.78, blue: 0.62),
-                                                            Color(red: 0.02, green: 0.55, blue: 0.75)],
+                        .background(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
                                                    startPoint: .topLeading, endPoint: .bottomTrailing),
                                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .shadow(color: Color(red: 0.05, green: 0.72, blue: 0.58).opacity(0.4), radius: 14, x: 0, y: 7)
+                        .shadow(color: KikoTheme.mint.opacity(0.4), radius: 14, x: 0, y: 7)
                 }
                 .buttonStyle(PressStyle())
             }
@@ -671,8 +667,7 @@ struct PlayerView: View {
                     }
                     .font(.system(size: 16, weight: .bold)).foregroundColor(.white)
                     .padding(.horizontal, 26).frame(height: 50)
-                    .background(LinearGradient(colors: [Color(red: 0.05, green: 0.78, blue: 0.62),
-                                                        Color(red: 0.02, green: 0.55, blue: 0.75)],
+                    .background(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: Capsule())
                 }

@@ -32,6 +32,86 @@ enum RouteState {
     case arrived     // 已到达
 }
 
+
+// MARK: - 导航语音包
+
+/// 一个可选的系统语音
+struct VoiceOption: Identifiable {
+    let voice: AVSpeechSynthesisVoice
+    var id: String { voice.identifier }
+    var name: String { voice.name }
+    var languageLabel: String {
+        switch voice.language {
+        case "zh-CN": return "普通话"
+        case "zh-HK": return "粤语"
+        case "zh-TW": return "台湾腔"
+        case "en-US": return "英语 · 美国"
+        case "en-GB": return "英语 · 英国"
+        case "ja-JP": return "日语"
+        case "ko-KR": return "韩语"
+        default: return voice.language
+        }
+    }
+    var qualityLabel: String? {
+        switch voice.quality {
+        case .premium: return "高级"
+        case .enhanced: return "增强"
+        default: return nil
+        }
+    }
+    /// 试听句子（按语言选，听起来才对味）
+    var previewText: String {
+        if voice.language.hasPrefix("zh") { return "前方路口左转，继续直行五百米" }
+        if voice.language.hasPrefix("ja") { return "次の交差点を左折し、五百メートル直進してください" }
+        if voice.language.hasPrefix("ko") { return "앞 교차로에서 좌회전한 뒤 오백 미터 직진하세요" }
+        return "Turn left at the intersection ahead, then continue for five hundred meters"
+    }
+}
+
+enum VoiceCatalog {
+    /// 可选语音：全部中文语音 + 几个好听的外语语音（系统自带）
+    static func options() -> [VoiceOption] {
+        let all = AVSpeechSynthesisVoice.speechVoices()
+        let chinese = all.filter { $0.language.hasPrefix("zh") }
+            .sorted { ($0.quality.rawValue, $1.language) > ($1.quality.rawValue, $0.language) }
+        var foreign: [AVSpeechSynthesisVoice] = []
+        for (language, limit) in [("en-US", 2), ("en-GB", 1), ("ja-JP", 1), ("ko-KR", 1)] {
+            let matches = all.filter { $0.language == language }
+                .sorted { $0.quality.rawValue > $1.quality.rawValue }
+            foreign += matches.prefix(limit)
+        }
+        var seen = Set<String>()
+        return (chinese + foreign)
+            .filter { seen.insert($0.identifier).inserted }
+            .map { VoiceOption(voice: $0) }
+    }
+
+    /// 按保存的标识取语音；没选过或语音已被系统移除时回落默认普通话
+    static func voice(identifier: String) -> AVSpeechSynthesisVoice? {
+        if !identifier.isEmpty, let voice = AVSpeechSynthesisVoice(identifier: identifier) {
+            return voice
+        }
+        return AVSpeechSynthesisVoice(language: "zh-CN")
+    }
+}
+
+/// 试听播放器（「我的」页选语音时用）
+final class VoicePreviewPlayer: ObservableObject {
+    private let synthesizer = AVSpeechSynthesizer()
+
+    func preview(_ option: VoiceOption?, rate: SpeechRate) {
+        synthesizer.stopSpeaking(at: .immediate)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
+        try? session.setActive(true)
+        let text = option?.previewText ?? "前方路口左转，继续直行五百米"
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = option?.voice ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        utterance.rate = rate.value
+        synthesizer.speak(utterance)
+    }
+}
+
 /// 路线规划 + 语音导航
 final class RouteModel: NSObject, ObservableObject {
     @Published var state: RouteState = .idle
@@ -209,8 +289,10 @@ final class RouteModel: NSObject, ObservableObject {
 
     func speak(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.rate = 0.52
+        // 用「我的」页选的语音包和语速；没选过是默认普通话 + 正常语速
+        let defaults = UserDefaults.standard
+        utterance.voice = VoiceCatalog.voice(identifier: defaults.string(forKey: "voiceIdentifier") ?? "")
+        utterance.rate = (SpeechRate(rawValue: defaults.string(forKey: "speechRate") ?? "") ?? .normal).value
         synthesizer.speak(utterance)
     }
 

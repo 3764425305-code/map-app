@@ -225,10 +225,7 @@ struct LinkWatermarkView: View {
             }
             .foregroundStyle(.white)
             .background(
-                LinearGradient(
-                    colors: [Color(red: 0.05, green: 0.78, blue: 0.62),
-                             Color(red: 0.10, green: 0.55, blue: 0.95)],
-                    startPoint: .leading, endPoint: .trailing)
+                KikoTheme.primaryGradient
             )
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .disabled(isWorking || inputText.isEmpty)

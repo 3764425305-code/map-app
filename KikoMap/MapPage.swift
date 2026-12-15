@@ -140,6 +140,24 @@ struct MapViewRepresentable: UIViewRepresentable {
             }
         }
 
+        // 主题色变化：刷新选中标注颜色 + 重画路线（收藏橙/搜索蓝/轨迹橙是功能色，不变）
+        if coord.themeRaw != store.theme.rawValue {
+            let firstTime = coord.themeRaw.isEmpty
+            coord.themeRaw = store.theme.rawValue
+            if !firstTime {
+                for ann in map.annotations {
+                    if let placeAnn = ann as? PlaceAnnotation, placeAnn.kind == .selected,
+                       let view = map.view(for: ann) as? MKMarkerAnnotationView {
+                        view.markerTintColor = store.theme.primaryUIColor
+                    }
+                }
+                if let line = coord.routeOverlay {
+                    map.removeOverlay(line)
+                    map.addOverlay(line, level: .aboveRoads)
+                }
+            }
+        }
+
         // 导航跟随
         if coord.followUser != followUser {
             coord.followUser = followUser
@@ -176,6 +194,7 @@ struct MapViewRepresentable: UIViewRepresentable {
         var trackOverlay: TrackPolyline?
         var tileOverlay: CachedTileOverlay?
         var followUser = false
+        var themeRaw = ""
         init(_ parent: MapViewRepresentable) { self.parent = parent }
 
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -205,7 +224,7 @@ struct MapViewRepresentable: UIViewRepresentable {
                 view?.markerTintColor = .systemBlue
                 view?.glyphImage = UIImage(systemName: "mappin")
             case .selected:
-                view?.markerTintColor = UIColor(red: 0.05, green: 0.62, blue: 0.5, alpha: 1)
+                view?.markerTintColor = parent.store.theme.primaryUIColor
                 view?.glyphImage = UIImage(systemName: "mappin.circle.fill")
             }
             return view
@@ -224,7 +243,7 @@ struct MapViewRepresentable: UIViewRepresentable {
             }
             if let line = overlay as? RoutePolyline {
                 let renderer = MKPolylineRenderer(polyline: line)
-                renderer.strokeColor = UIColor(red: 0.04, green: 0.55, blue: 0.95, alpha: 0.95)
+                renderer.strokeColor = parent.store.theme.primaryUIColor.withAlphaComponent(0.95)
                 renderer.lineWidth = 6
                 renderer.lineCap = .round
                 renderer.lineJoin = .round

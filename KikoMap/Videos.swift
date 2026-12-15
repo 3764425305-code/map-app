@@ -192,7 +192,7 @@ struct VideosView: View {
     @State private var showWatermark = false
 
     private let ink = Color(red: 0.07, green: 0.16, blue: 0.19)
-    private let mint = Color(red: 0.05, green: 0.78, blue: 0.62)
+    private var mint: Color { KikoTheme.mint }
 
     var body: some View {
         ZStack {
@@ -293,7 +293,7 @@ struct VideosView: View {
             }
             .foregroundColor(.white)
             .frame(maxWidth: .infinity).frame(height: 54)
-            .background(LinearGradient(colors: [mint, Color(red: 0.02, green: 0.55, blue: 0.75)],
+            .background(LinearGradient(colors: [mint, KikoTheme.teal],
                                        startPoint: .leading, endPoint: .trailing),
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .shadow(color: mint.opacity(0.4), radius: 14, x: 0, y: 7)
