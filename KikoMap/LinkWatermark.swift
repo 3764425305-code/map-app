@@ -117,6 +117,9 @@ enum LinkWatermark {
 
     private static func extractVideoURL(from html: String) -> URL? {
         let patterns = [
+            // 抖音分享页：play_addr 的 url_list（playwm 换 play 即无水印）
+            #""play_addr"\s*:\s*\{[^}]*"url_list"\s*:\s*\[\s*"([^"]+)""#,
+            #"(https?:\\u002F\\u002Faweme\.snssdk\.com[^"]+)""#,
             #"<meta[^>]+property="og:video"[^>]+content="([^"]+)""#,
             #""playAddr"\s*:\s*"([^"]+)""#,
             #""play_url"\s*:\s*"([^"]+)""#,
