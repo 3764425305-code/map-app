@@ -9,17 +9,47 @@ struct PlaceItem: Codable, Identifiable, Equatable {
     var latitude: Double
     var longitude: Double
     var createdAt: Date
+    var phone: String?
+    var category: String?
     var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
-    init(id: String = UUID().uuidString, name: String, address: String, coordinate: CLLocationCoordinate2D, createdAt: Date = Date()) {
+    init(id: String = UUID().uuidString, name: String, address: String, coordinate: CLLocationCoordinate2D,
+         createdAt: Date = Date(), phone: String? = nil, category: String? = nil) {
         self.id = id; self.name = name; self.address = address
         self.latitude = coordinate.latitude; self.longitude = coordinate.longitude; self.createdAt = createdAt
+        self.phone = phone; self.category = category
     }
 }
 
+/// 一条轨迹记录
+struct TrackRecord: Codable, Identifiable, Equatable {
+    struct Point: Codable, Equatable {
+        var latitude: Double
+        var longitude: Double
+        var time: Date
+        var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
+    }
+    var id: String
+    var name: String
+    var date: Date
+    var distance: Double   // 米
+    var duration: Double   // 秒
+    var points: [Point]
+    var avgSpeedKmh: Double { duration > 0 ? distance / duration * 3.6 : 0 }
+}
+
 enum MapStyle: String, CaseIterable, Codable {
-    case fresh = "清爽"
-    case minimal = "极简"
-    case night = "夜间"
+    case standard = "标准"
+    case satellite = "卫星"
+    case hybrid = "混合"
+
+    /// 兼容旧版本存的风格名（清爽/极简/夜间）
+    init(legacyRawValue raw: String) {
+        switch raw {
+        case "卫星": self = .satellite
+        case "混合": self = .hybrid
+        default: self = .standard
+        }
+    }
 }
 
 func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
@@ -37,6 +67,9 @@ final class AppStore: ObservableObject {
     @Published var saveHistory: Bool { didSet { defaults.set(saveHistory, forKey: "saveHistory") } }
     @Published var showTraffic: Bool { didSet { defaults.set(showTraffic, forKey: "showTraffic") } }
     @Published var devices: [CameraDevice] { didSet { save(devices, key: "devices") } }
+    @Published var recents: [PlaceItem] { didSet { save(recents, key: "recents") } }
+    @Published var tracks: [TrackRecord] { didSet { save(tracks, key: "tracks") } }
+    @Published var offlineMode: Bool { didSet { defaults.set(offlineMode, forKey: "offlineMode") } }
 
     // 地图跳转（不持久化）
     @Published var focusPlace: PlaceItem?
@@ -55,7 +88,7 @@ final class AppStore: ObservableObject {
         } else { favorites = [] }
         searchHistory = defaults.stringArray(forKey: "searchHistory") ?? []
         searchCount = defaults.integer(forKey: "searchCount")
-        style = MapStyle(rawValue: defaults.string(forKey: "mapStyle") ?? "") ?? .fresh
+        style = MapStyle(legacyRawValue: defaults.string(forKey: "mapStyle") ?? "")
         showAnnotations = defaults.object(forKey: "showAnnotations") as? Bool ?? true
         saveHistory = defaults.object(forKey: "saveHistory") as? Bool ?? true
         showTraffic = defaults.object(forKey: "showTraffic") as? Bool ?? false
@@ -63,6 +96,15 @@ final class AppStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([CameraDevice].self, from: data) {
             devices = decoded
         } else { devices = [] }
+        if let data = defaults.data(forKey: "recents"),
+           let decoded = try? JSONDecoder().decode([PlaceItem].self, from: data) {
+            recents = decoded
+        } else { recents = [] }
+        if let data = defaults.data(forKey: "tracks"),
+           let decoded = try? JSONDecoder().decode([TrackRecord].self, from: data) {
+            tracks = decoded
+        } else { tracks = [] }
+        offlineMode = defaults.object(forKey: "offlineMode") as? Bool ?? false
         if let saved = defaults.object(forKey: "firstUseDate") as? Date {
             firstUseDate = saved
         } else {
@@ -132,19 +174,61 @@ final class AppStore: ObservableObject {
         focusPlace = place
         focusToken += 1
     }
+
+    // MARK: 最近去过
+    func recordRecent(_ place: PlaceItem) {
+        var item = place
+        item.createdAt = Date()
+        recents.removeAll {
+            $0.id == place.id
+                || (abs($0.latitude - place.latitude) < 0.0001 && abs($0.longitude - place.longitude) < 0.0001)
+        }
+        recents.insert(item, at: 0)
+        if recents.count > 30 { recents = Array(recents.prefix(30)) }
+    }
+
+    func clearRecents() { recents = [] }
+
+    func removeRecent(_ place: PlaceItem) {
+        recents.removeAll { $0.id == place.id }
+    }
+
+    // MARK: 轨迹
+    func addTrack(_ track: TrackRecord) {
+        tracks.insert(track, at: 0)
+        if tracks.count > 100 { tracks = Array(tracks.prefix(100)) }
+    }
+
+    func removeTrack(_ track: TrackRecord) {
+        tracks.removeAll { $0.id == track.id }
+    }
 }
 
 final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var location: CLLocation?
     @Published var city: String?
     @Published var authorized: Bool = false
+    /// 当前速度 km/h（定位给负值时为 0）
+    @Published var speedKmh: Double = 0
+    /// 每次定位更新的回调（导航推进、轨迹记录用）
+    var onLocationUpdate: ((CLLocation) -> Void)?
     private let manager = CLLocationManager()
     private var geocodedFor: CLLocation?
 
     override init() {
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        // 节流：移动 5 米才回调一次，避免地图页频繁刷新卡顿
+        manager.distanceFilter = 5
+        manager.activityType = .automotiveNavigation
+    }
+
+    /// 导航/轨迹记录时开后台定位，结束后关掉省电
+    func setBackgroundUpdates(_ on: Bool) {
+        manager.allowsBackgroundLocationUpdates = on
+        manager.pausesLocationUpdatesAutomatically = !on
+        if on { manager.startUpdatingLocation() }
     }
 
     func request() {
@@ -171,6 +255,11 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
         location = loc
+        let kmh = loc.speed >= 0 ? loc.speed * 3.6 : 0
+        if abs(kmh - speedKmh) >= 0.5 || (kmh == 0 && speedKmh != 0) {
+            speedKmh = kmh
+        }
+        onLocationUpdate?(loc)
         if geocodedFor == nil || geocodedFor!.distance(from: loc) > 5000 {
             geocodedFor = loc
             CLGeocoder().reverseGeocodeLocation(loc) { [weak self] placemarks, _ in

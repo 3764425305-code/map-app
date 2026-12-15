@@ -170,6 +170,7 @@ enum WatermarkRemover {
 
 struct WatermarkRemoverView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var tab = 0   // 0 链接去水印 1 本地视频
     @State private var pickerItem: PhotosPickerItem?
     @State private var inputURL: URL?
     @State private var thumbnail: UIImage?
@@ -183,6 +184,38 @@ struct WatermarkRemoverView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    Picker("", selection: $tab) {
+                        Text("链接去水印").tag(0)
+                        Text("本地视频").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if tab == 0 {
+                        LinkWatermarkView()
+                    } else {
+                        localContent
+                    }
+                }
+                .padding()
+            }
+            .background(LinearGradient(
+                colors: [Color(red: 0.93, green: 0.98, blue: 0.96), Color(red: 0.95, green: 0.97, blue: 0.99)],
+                startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+            .navigationTitle("视频去水印")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onChange(of: pickerItem) { item in
+                Task { await load(item) }
+            }
+        }
+    }
+
+    private var localContent: some View {
+        VStack(spacing: 16) {
                     PhotosPicker(selection: $pickerItem, matching: .videos) {
                         Label("选择视频", systemImage: "video.badge.plus")
                             .frame(maxWidth: .infinity)
@@ -226,19 +259,6 @@ struct WatermarkRemoverView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                }
-                .padding()
-            }
-            .navigationTitle("视频去水印")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-            .onChange(of: pickerItem) { item in
-                Task { await load(item) }
-            }
         }
     }
 

@@ -2,19 +2,48 @@ import SwiftUI
 import MapKit
 import CoreLocation
 
+// MARK: - 标注与覆盖层类型
+
+enum PlaceAnnotationKind {
+    case favorite
+    case search
+    case selected
+}
+
 final class PlaceAnnotation: NSObject, MKAnnotation {
     let place: PlaceItem
+    let kind: PlaceAnnotationKind
     var coordinate: CLLocationCoordinate2D { place.coordinate }
     var title: String? { place.name }
     var subtitle: String? { place.address }
-    init(place: PlaceItem) { self.place = place }
+    init(place: PlaceItem, kind: PlaceAnnotationKind) {
+        self.place = place
+        self.kind = kind
+    }
+    var diffKey: String { "\(place.id)|\(kind)" }
 }
+
+final class RoutePolyline: MKPolyline {}
+final class TrackPolyline: MKPolyline {}
+
+// MARK: - 地图
 
 struct MapViewRepresentable: UIViewRepresentable {
     @ObservedObject var store: AppStore
     var userLocation: CLLocation?
     var onLongPress: (CLLocationCoordinate2D) -> Void
-    @Binding var centerCoordinate: CLLocationCoordinate2D
+    @Binding var region: MKCoordinateRegion
+    var locateToken: Int = 0
+    /// 搜索结果标注（上限在内部控制）
+    var searchResults: [PlaceItem] = []
+    /// 当前路线
+    var route: MKRoute?
+    var routeToken: Int = 0
+    /// 要画的轨迹（记录中或查看已保存轨迹）
+    var trackCoordinates: [CLLocationCoordinate2D] = []
+    var trackToken: String = ""
+    /// 导航中跟随用户
+    var followUser: Bool = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -34,54 +63,106 @@ struct MapViewRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
-        // 风格
-        switch store.style {
-        case .fresh:
-            map.mapType = .standard
-            map.overrideUserInterfaceStyle = .light
-            map.pointOfInterestFilter = .includingAll
-        case .minimal:
-            map.mapType = .mutedStandard
-            map.overrideUserInterfaceStyle = .light
-            map.pointOfInterestFilter = .excludingAll
-        case .night:
-            map.mapType = .standard
-            map.overrideUserInterfaceStyle = .dark
-            map.pointOfInterestFilter = .includingAll
-        }
-        map.showsTraffic = store.showTraffic
+        let coord = context.coordinator
+        coord.parent = self
 
-        // 标注
-        var wanted: [PlaceItem] = store.showAnnotations ? store.favorites : []
-        if let sel = store.selectedPlace, !wanted.contains(where: { $0.id == sel.id }) {
-            wanted.append(sel)
+        // 地图风格 / 离线覆盖层
+        let wantedType: MKMapType
+        switch store.style {
+        case .standard: wantedType = .standard
+        case .satellite: wantedType = .satellite
+        case .hybrid: wantedType = .hybrid
         }
+        if map.mapType != wantedType { map.mapType = wantedType }
+        if map.showsTraffic != store.showTraffic { map.showsTraffic = store.showTraffic }
+        if store.offlineMode, coord.tileOverlay == nil {
+            let overlay = CachedTileOverlay()
+            coord.tileOverlay = overlay
+            map.addOverlay(overlay, level: .aboveLabels)
+        } else if !store.offlineMode, let overlay = coord.tileOverlay {
+            map.removeOverlay(overlay)
+            coord.tileOverlay = nil
+        }
+
+        // 标注：收藏 + 搜索结果 + 选中，上限 40 个防卡顿
+        var wanted: [(PlaceItem, PlaceAnnotationKind)] = []
+        var seen = Set<String>()
+        if let sel = store.selectedPlace {
+            wanted.append((sel, .selected)); seen.insert(sel.id)
+        }
+        if store.showAnnotations {
+            for place in store.favorites where !seen.contains(place.id) {
+                wanted.append((place, .favorite)); seen.insert(place.id)
+            }
+        }
+        for place in searchResults.prefix(25) where !seen.contains(place.id) {
+            wanted.append((place, .search)); seen.insert(place.id)
+        }
+        if wanted.count > 40 { wanted = Array(wanted.prefix(40)) }
+        let wantedKeys = Set(wanted.map { "\($0.0.id)|\($0.1)" })
         let existing = map.annotations.compactMap { $0 as? PlaceAnnotation }
-        let existingIDs = Set(existing.map { $0.place.id })
-        let wantedIDs = Set(wanted.map { $0.id })
-        for ann in existing where !wantedIDs.contains(ann.place.id) { map.removeAnnotation(ann) }
-        for place in wanted where !existingIDs.contains(place.id) { map.addAnnotation(PlaceAnnotation(place: place)) }
+        let existingKeys = Set(existing.map { $0.diffKey })
+        for ann in existing where !wantedKeys.contains(ann.diffKey) { map.removeAnnotation(ann) }
+        for (place, kind) in wanted where !existingKeys.contains("\(place.id)|\(kind)") {
+            map.addAnnotation(PlaceAnnotation(place: place, kind: kind))
+        }
+
+        // 路线覆盖层（靠 token 判断，避免每次刷新重画）
+        if coord.routeToken != routeToken {
+            coord.routeToken = routeToken
+            if let old = coord.routeOverlay { map.removeOverlay(old); coord.routeOverlay = nil }
+            if let route {
+                var coords = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid,
+                                                      count: route.polyline.pointCount)
+                route.polyline.getCoordinates(&coords,
+                                              range: NSRange(location: 0, length: route.polyline.pointCount))
+                let line = RoutePolyline(coordinates: coords, count: coords.count)
+                coord.routeOverlay = line
+                map.addOverlay(line, level: .aboveRoads)
+                // 规划好就把整条路线框进画面（导航跟随时不抢镜头）
+                if !followUser {
+                    map.setVisibleMapRect(route.polyline.boundingMapRect,
+                                          edgePadding: UIEdgeInsets(top: 90, left: 50, bottom: 260, right: 50),
+                                          animated: true)
+                }
+            }
+        }
+
+        // 轨迹覆盖层
+        let trackKey = "\(trackToken)|\(trackCoordinates.count)"
+        if coord.trackKey != trackKey {
+            coord.trackKey = trackKey
+            if let old = coord.trackOverlay { map.removeOverlay(old); coord.trackOverlay = nil }
+            if trackCoordinates.count >= 2 {
+                let line = TrackPolyline(coordinates: trackCoordinates, count: trackCoordinates.count)
+                coord.trackOverlay = line
+                map.addOverlay(line, level: .aboveRoads)
+            }
+        }
+
+        // 导航跟随
+        if coord.followUser != followUser {
+            coord.followUser = followUser
+            map.setUserTrackingMode(followUser ? .followWithHeading : .none, animated: true)
+        }
 
         // 跳转
-        if context.coordinator.lastFocusToken != store.focusToken, let place = store.focusPlace {
-            context.coordinator.lastFocusToken = store.focusToken
+        if coord.lastFocusToken != store.focusToken, let place = store.focusPlace {
+            coord.lastFocusToken = store.focusToken
             map.setRegion(MKCoordinateRegion(center: place.coordinate, latitudinalMeters: 1200, longitudinalMeters: 1200), animated: true)
         }
         // 首次定位
-        if !context.coordinator.didCenterOnUser, let loc = userLocation {
-            context.coordinator.didCenterOnUser = true
+        if !coord.didCenterOnUser, let loc = userLocation {
+            coord.didCenterOnUser = true
             map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 6000, longitudinalMeters: 6000), animated: true)
         }
-        if context.coordinator.locateToken != locateToken {
-            context.coordinator.locateToken = locateToken
+        if coord.locateToken != locateToken {
+            coord.locateToken = locateToken
             if let loc = userLocation {
                 map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 2500, longitudinalMeters: 2500), animated: true)
             }
         }
     }
-
-    // 外部触发定位
-    var locateToken: Int = 0
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var parent: MapViewRepresentable
@@ -89,6 +170,12 @@ struct MapViewRepresentable: UIViewRepresentable {
         var lastFocusToken = 0
         var locateToken = 0
         var didCenterOnUser = false
+        var routeToken = -1
+        var routeOverlay: RoutePolyline?
+        var trackKey = ""
+        var trackOverlay: TrackPolyline?
+        var tileOverlay: CachedTileOverlay?
+        var followUser = false
         init(_ parent: MapViewRepresentable) { self.parent = parent }
 
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -110,9 +197,17 @@ struct MapViewRepresentable: UIViewRepresentable {
             } else {
                 view?.annotation = annotation
             }
-            let isFav = parent.store.isFavorite(placeAnn.place)
-            view?.markerTintColor = isFav ? UIColor.systemOrange : UIColor.systemBlue
-            view?.glyphImage = UIImage(systemName: isFav ? "star.fill" : "mappin")
+            switch placeAnn.kind {
+            case .favorite:
+                view?.markerTintColor = .systemOrange
+                view?.glyphImage = UIImage(systemName: "star.fill")
+            case .search:
+                view?.markerTintColor = .systemBlue
+                view?.glyphImage = UIImage(systemName: "mappin")
+            case .selected:
+                view?.markerTintColor = UIColor(red: 0.05, green: 0.62, blue: 0.5, alpha: 1)
+                view?.glyphImage = UIImage(systemName: "mappin.circle.fill")
+            }
             return view
         }
 
@@ -123,8 +218,39 @@ struct MapViewRepresentable: UIViewRepresentable {
             mapView.deselectAnnotation(ann, animated: false)
         }
 
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let tile = overlay as? MKTileOverlay {
+                return MKTileOverlayRenderer(tileOverlay: tile)
+            }
+            if let line = overlay as? RoutePolyline {
+                let renderer = MKPolylineRenderer(polyline: line)
+                renderer.strokeColor = UIColor(red: 0.04, green: 0.55, blue: 0.95, alpha: 0.95)
+                renderer.lineWidth = 6
+                renderer.lineCap = .round
+                renderer.lineJoin = .round
+                return renderer
+            }
+            if let line = overlay as? TrackPolyline {
+                let renderer = MKPolylineRenderer(polyline: line)
+                renderer.strokeColor = UIColor.systemOrange.withAlphaComponent(0.95)
+                renderer.lineWidth = 5
+                renderer.lineCap = .round
+                renderer.lineJoin = .round
+                return renderer
+            }
+            return MKOverlayRenderer(overlay: overlay)
+        }
+
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            DispatchQueue.main.async { self.parent.centerCoordinate = mapView.centerCoordinate }
+            let newRegion = mapView.region
+            DispatchQueue.main.async {
+                let old = self.parent.region
+                if abs(old.center.latitude - newRegion.center.latitude) > 0.00001
+                    || abs(old.center.longitude - newRegion.center.longitude) > 0.00001
+                    || abs(old.span.latitudeDelta - newRegion.span.latitudeDelta) > 0.00001 {
+                    self.parent.region = newRegion
+                }
+            }
         }
     }
 }
@@ -137,6 +263,8 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
     @Published var searching = false
     @Published var errorText: String?
     private let completer = MKLocalSearchCompleter()
+    private var debounceWork: DispatchWorkItem?
+    private var activeSearch: MKLocalSearch?
     var region: MKCoordinateRegion?
     var city: String?
 
@@ -146,10 +274,22 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
         completer.resultTypes = [.pointOfInterest, .address]
     }
 
+    /// 输入防抖：停顿 0.35 秒才发联想请求，避免每个字都打接口
     func updateQuery(_ text: String) {
         errorText = nil
-        if let region { completer.region = region }
-        completer.queryFragment = text
+        debounceWork?.cancel()
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
+            suggestions = []
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if let region = self.region { self.completer.region = region }
+            self.completer.queryFragment = trimmed
+        }
+        debounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
@@ -167,42 +307,57 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
         suggestions = []
     }
 
+    private func placeItem(from item: MKMapItem, fallbackName: String, fallbackAddress: String) -> PlaceItem {
+        let addr = [item.placemark.locality, item.placemark.subLocality, item.placemark.thoroughfare, item.placemark.subThoroughfare]
+            .compactMap { $0 }.joined()
+        return PlaceItem(name: item.name ?? fallbackName,
+                         address: addr.isEmpty ? (item.placemark.title ?? fallbackAddress) : addr,
+                         coordinate: item.placemark.coordinate,
+                         phone: item.phoneNumber,
+                         category: poiCategoryLabel(item.pointOfInterestCategory))
+    }
+
+    private func finish(items: [MKMapItem]?, error: Error?, fallbackName: String,
+                        fallbackAddress: String, userLocation: CLLocation?,
+                        completion: @escaping () -> Void) {
+        searching = false
+        if let items, !items.isEmpty {
+            var places = items.map { placeItem(from: $0, fallbackName: fallbackName, fallbackAddress: fallbackAddress) }
+            if let city, !city.isEmpty {
+                let cityShort = city.replacingOccurrences(of: "市", with: "")
+                let same = places.filter { $0.address.contains(cityShort) }
+                if !same.isEmpty { places = same }
+            }
+            if let user = userLocation {
+                places.sort { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: user)
+                    < CLLocation(latitude: $1.latitude, longitude: $1.longitude).distance(from: user) }
+            }
+            results = Array(places.prefix(20))
+            if results.isEmpty { errorText = "附近没找到，换个词试试" }
+        } else if let error {
+            errorText = "搜索失败：\(error.localizedDescription)"
+            results = []
+        } else {
+            errorText = "附近没找到「\(fallbackName)」，换个词试试"
+            results = []
+        }
+        completion()
+    }
+
     func search(keyword: String, center: CLLocationCoordinate2D, userLocation: CLLocation?, completion: @escaping () -> Void) {
         searching = true
         errorText = nil
+        activeSearch?.cancel()
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = keyword
         request.region = MKCoordinateRegion(center: center, latitudinalMeters: 30000, longitudinalMeters: 30000)
         request.resultTypes = [.pointOfInterest, .address]
-        MKLocalSearch(request: request).start { [weak self] response, error in
+        let search = MKLocalSearch(request: request)
+        activeSearch = search
+        search.start { [weak self] response, error in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.searching = false
-                if let error {
-                    self.errorText = "搜索失败：\(error.localizedDescription)"
-                    self.results = []
-                } else if let items = response?.mapItems {
-                    var places = items.map { item -> PlaceItem in
-                        let addr = [item.placemark.locality, item.placemark.subLocality, item.placemark.thoroughfare, item.placemark.subThoroughfare]
-                            .compactMap { $0 }.joined()
-                        return PlaceItem(name: item.name ?? keyword,
-                                         address: addr.isEmpty ? (item.placemark.title ?? "") : addr,
-                                         coordinate: item.placemark.coordinate)
-                    }
-                    // 当前城市优先 + 按距离排序
-                    if let city = self.city, !city.isEmpty {
-                        let cityShort = city.replacingOccurrences(of: "市", with: "")
-                        let same = places.filter { $0.address.contains(cityShort) }
-                        if !same.isEmpty { places = same }
-                    }
-                    if let user = userLocation {
-                        places.sort { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: user)
-                            < CLLocation(latitude: $1.latitude, longitude: $1.longitude).distance(from: user) }
-                    }
-                    self.results = places
-                    if places.isEmpty { self.errorText = "附近没找到「\(keyword)」，换个词试试" }
-                }
-                completion()
+                self?.finish(items: response?.mapItems, error: error, fallbackName: keyword,
+                             fallbackAddress: "", userLocation: userLocation, completion: completion)
             }
         }
     }
@@ -210,38 +365,81 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
     func search(completionItem: MKLocalSearchCompletion, userLocation: CLLocation?, completion: @escaping () -> Void) {
         searching = true
         errorText = nil
+        activeSearch?.cancel()
         let request = MKLocalSearch.Request(completion: completionItem)
         if let region { request.region = region }
-        MKLocalSearch(request: request).start { [weak self] response, error in
+        let search = MKLocalSearch(request: request)
+        activeSearch = search
+        search.start { [weak self] response, error in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.searching = false
-                if let items = response?.mapItems, !items.isEmpty {
-                    var places = items.map { item -> PlaceItem in
-                        let addr = [item.placemark.locality, item.placemark.subLocality, item.placemark.thoroughfare, item.placemark.subThoroughfare]
-                            .compactMap { $0 }.joined()
-                        return PlaceItem(name: item.name ?? completionItem.title,
-                                         address: addr.isEmpty ? completionItem.subtitle : addr,
-                                         coordinate: item.placemark.coordinate)
-                    }
-                    if let user = userLocation {
-                        places.sort { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: user)
-                            < CLLocation(latitude: $1.latitude, longitude: $1.longitude).distance(from: user) }
-                    }
-                    self.results = places
-                } else {
-                    self.errorText = "没找到这个地点"
-                    self.results = []
-                }
-                completion()
+                self?.finish(items: response?.mapItems, error: error, fallbackName: completionItem.title,
+                             fallbackAddress: completionItem.subtitle, userLocation: userLocation, completion: completion)
             }
         }
     }
 }
 
+// MARK: - 格式化小工具
+
 func distanceText(from user: CLLocation?, to place: PlaceItem) -> String? {
     guard let user else { return nil }
     let d = CLLocation(latitude: place.latitude, longitude: place.longitude).distance(from: user)
-    if d < 1000 { return "\(Int(d)) 米" }
-    return String(format: "%.1f 公里", d / 1000)
+    return formatDistance(d)
+}
+
+func formatDistance(_ meters: Double) -> String {
+    if meters < 1000 { return "\(Int(meters)) 米" }
+    return String(format: "%.1f 公里", meters / 1000)
+}
+
+func formatDuration(_ seconds: TimeInterval) -> String {
+    let mins = Int((seconds / 60).rounded())
+    if mins < 1 { return "不到 1 分钟" }
+    if mins < 60 { return "\(mins) 分钟" }
+    return "\(mins / 60) 小时 \(mins % 60) 分钟"
+}
+
+/// 商家类别转中文
+func poiCategoryLabel(_ category: MKPointOfInterestCategory?) -> String? {
+    guard let category else { return nil }
+    switch category {
+    case .restaurant: return "餐厅"
+    case .cafe: return "咖啡"
+    case .bakery: return "面包店"
+    case .store: return "商店"
+    case .foodMarket: return "超市/市场"
+    case .hotel: return "酒店"
+    case .hospital: return "医院"
+    case .pharmacy: return "药店"
+    case .gasStation: return "加油站"
+    case .parking: return "停车场"
+    case .school: return "学校"
+    case .university: return "大学"
+    case .park: return "公园"
+    case .museum: return "博物馆"
+    case .movieTheater: return "电影院"
+    case .theater: return "剧院"
+    case .library: return "图书馆"
+    case .bank: return "银行"
+    case .atm: return "ATM"
+    case .postOffice: return "邮局"
+    case .police: return "派出所"
+    case .fireStation: return "消防站"
+    case .airport: return "机场"
+    case .publicTransport: return "公交/地铁站"
+    case .fitnessCenter: return "健身房"
+    case .nightlife: return "夜生活"
+    case .brewery: return "酒吧"
+    case .winery: return "酒庄"
+    case .beach: return "海滩"
+    case .campground: return "露营地"
+    case .marina: return "码头"
+    case .stadium: return "体育场"
+    case .zoo: return "动物园"
+    case .aquarium: return "水族馆"
+    case .amusementPark: return "游乐园"
+    case .restroom: return "洗手间"
+    case .evCharger: return "充电站"
+    default: return nil
+    }
 }

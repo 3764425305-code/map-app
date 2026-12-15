@@ -5,6 +5,11 @@ import PhotosUI
 struct ProfileView: View {
     @EnvironmentObject var store: AppStore
     var onJump: (PlaceItem) -> Void
+    var onNavigate: (PlaceItem) -> Void
+    @ObservedObject var recorder: TrackRecorder
+    var onToggleRecording: () -> Void
+    var onViewTrack: (TrackRecord) -> Void
+    @State private var showTracks = false
     @State private var showEditName = false
     @State private var nameDraft = ""
     @State private var photoItem: PhotosPickerItem?
@@ -22,6 +27,8 @@ struct ProfileView: View {
                 heroCard
                 styleSection
                 favoritesSection
+                recentsSection
+                tracksSection
                 preferenceSection
                 aboutSection
                 Spacer(minLength: 110)
@@ -70,6 +77,11 @@ struct ProfileView: View {
             Text("共 \(store.searchHistory.count) 条，清除后不能恢复")
         }
         .sheet(isPresented: $showChangelog) { ChangelogView() }
+        .sheet(isPresented: $showTracks) {
+            TracksSheet(recorder: recorder, onToggleRecording: onToggleRecording,
+                        onViewTrack: onViewTrack)
+                .environmentObject(store)
+        }
     }
 
     private func resize(_ image: UIImage, maxSide: CGFloat) -> UIImage {
@@ -183,9 +195,9 @@ struct ProfileView: View {
         let selected = store.style == style
         let colors: [Color]
         switch style {
-        case .fresh: colors = [Color(red: 0.75, green: 0.93, blue: 0.8), Color(red: 0.6, green: 0.85, blue: 0.95)]
-        case .minimal: colors = [Color(red: 0.93, green: 0.93, blue: 0.92), Color(red: 0.85, green: 0.86, blue: 0.85)]
-        case .night: colors = [Color(red: 0.08, green: 0.12, blue: 0.28), Color(red: 0.14, green: 0.2, blue: 0.42)]
+        case .standard: colors = [Color(red: 0.75, green: 0.93, blue: 0.8), Color(red: 0.6, green: 0.85, blue: 0.95)]
+        case .satellite: colors = [Color(red: 0.16, green: 0.35, blue: 0.2), Color(red: 0.35, green: 0.45, blue: 0.3)]
+        case .hybrid: colors = [Color(red: 0.25, green: 0.42, blue: 0.38), Color(red: 0.45, green: 0.6, blue: 0.55)]
         }
         return VStack(spacing: 9) {
             ZStack {
@@ -195,15 +207,15 @@ struct ProfileView: View {
                     path.move(to: CGPoint(x: -10, y: 58))
                     path.addCurve(to: CGPoint(x: 120, y: 18), control1: CGPoint(x: 35, y: 30), control2: CGPoint(x: 70, y: 66))
                 }
-                .stroke(style == .night ? Color.white.opacity(0.55) : Color.white.opacity(0.9), lineWidth: 7)
+                .stroke(style != .standard ? Color.white.opacity(0.55) : Color.white.opacity(0.9), lineWidth: 7)
                 Path { path in
                     path.move(to: CGPoint(x: 18, y: 84))
                     path.addLine(to: CGPoint(x: 58, y: -6))
                 }
-                .stroke(style == .night ? Color.yellow.opacity(0.7) : Color.orange.opacity(0.75), lineWidth: 5)
+                .stroke(style != .standard ? Color.yellow.opacity(0.7) : Color.orange.opacity(0.75), lineWidth: 5)
                 Image(systemName: "mappin.circle.fill")
                     .font(.system(size: 22))
-                    .foregroundColor(style == .night ? .yellow : .red)
+                    .foregroundColor(style != .standard ? .yellow : .red)
                     .offset(x: 14, y: -6)
                 if selected {
                     VStack {
@@ -281,6 +293,89 @@ struct ProfileView: View {
         }
     }
 
+    private var recentsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                sectionTitle("最近去过", icon: "clock.fill")
+                Spacer()
+                if !store.recents.isEmpty {
+                    Button("清空") {
+                        haptic(.medium)
+                        store.clearRecents()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.red.opacity(0.85))
+                }
+            }
+            if store.recents.isEmpty {
+                Text("导航过或点开过的商家会出现在这里")
+                    .font(.system(size: 14)).foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .glassCard(radius: 24)
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(Array(store.recents.prefix(5))) { place in
+                        HStack(spacing: 13) {
+                            Button { haptic(); onJump(place) } label: {
+                                HStack(spacing: 13) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                            .fill(LinearGradient(colors: [Color.purple, Color.purple.opacity(0.7)],
+                                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                                            .frame(width: 48, height: 48)
+                                        Image(systemName: "clock.fill").foregroundColor(.white).font(.system(size: 20))
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(place.name).font(.system(size: 17, weight: .semibold)).foregroundColor(ink).lineLimit(1)
+                                        Text(relativeTimeText(place.createdAt))
+                                            .font(.system(size: 13)).foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            Button { haptic(.medium); onNavigate(place) } label: {
+                                Image(systemName: "location.north.fill")
+                                    .font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+                                    .frame(width: 42, height: 42)
+                                    .background(KikoTheme.primaryGradient, in: Circle())
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                        .padding(.horizontal, 15).padding(.vertical, 13)
+                        .glassCard(radius: 24)
+                    }
+                }
+            }
+        }
+    }
+
+    private var tracksSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("轨迹记录", icon: "point.topleft.down.curvedto.point.bottomright.up")
+            Button { haptic(); showTracks = true } label: {
+                HStack(spacing: 13) {
+                    rowIcon(recorder.recording ? "stop.circle.fill" : "record.circle",
+                            recorder.recording ? .red : .orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(recorder.recording ? "记录中 \(recorder.distanceText)" : "开始记录 / 查看轨迹")
+                            .font(.system(size: 16)).foregroundColor(ink)
+                        Text("已保存 \(store.tracks.count) 条轨迹")
+                            .font(.system(size: 13)).foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary.opacity(0.6))
+                }
+                .padding(.horizontal, 15).padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .glassCard(radius: 26)
+        }
+    }
+
     private var preferenceSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("偏好", icon: "slider.horizontal.3")
@@ -290,6 +385,8 @@ struct ProfileView: View {
                 toggleRow(icon: "clock.fill", color: .purple, title: "保存搜索记录", isOn: $store.saveHistory)
                 Divider().padding(.leading, 66)
                 toggleRow(icon: "car.fill", color: .green, title: "显示实时路况", isOn: $store.showTraffic)
+                Divider().padding(.leading, 66)
+                toggleRow(icon: "arrow.down.circle.fill", color: .blue, title: "离线地图模式", isOn: $store.offlineMode)
                 Divider().padding(.leading, 66)
                 Button { haptic(); showClearHistory = true } label: {
                     HStack(spacing: 13) {
@@ -336,7 +433,7 @@ struct ProfileView: View {
                     rowIcon("list.bullet.rectangle.fill", .indigo)
                     Text("版本日志").font(.system(size: 16)).foregroundColor(ink)
                     Spacer()
-                    Text("1.2").font(.system(size: 15)).foregroundColor(.secondary)
+                    Text("1.3").font(.system(size: 15)).foregroundColor(.secondary)
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary.opacity(0.6))
                 }
                 .padding(.horizontal, 15).padding(.vertical, 12)
@@ -358,6 +455,16 @@ struct ChangelogView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    versionBlock(version: "1.3", date: "导航大升级", items: [
+                        "导航+语音：驾车/步行/公交算路线，中文语音播报每一步",
+                        "商家详情：电话、类别、距离，点开就能收藏和导航",
+                        "最近去过：导航和点开过的商家自动记录",
+                        "三种地图风格：标准、卫星、混合，地图右上角切换",
+                        "离线地图：下载当前区域，没网也能看",
+                        "测速小仪表 + 轨迹记录：距离、时长、平均速度",
+                        "视频去水印加链接解析：粘贴链接去水印",
+                        "修卡顿：搜索防抖、标注上限、定位节流",
+                    ])
                     versionBlock(version: "1.2", date: "视频页", items: [
                         "底部导航加「视频」：地图 / 设备 / 视频 / 我的",
                         "从相册或文件选视频，复制一份存进 App 本机",
