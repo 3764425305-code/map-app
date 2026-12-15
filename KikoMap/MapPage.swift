@@ -68,9 +68,14 @@ struct MapViewRepresentable: UIViewRepresentable {
         map.setRegion(MKCoordinateRegion(center: initial, latitudinalMeters: 6000, longitudinalMeters: 6000), animated: false)
         let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
         longPress.minimumPressDuration = 0.55
+        longPress.cancelsTouchesInView = false
+        longPress.delegate = context.coordinator
         map.addGestureRecognizer(longPress)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        tap.isEnabled = measuring // 只在测距模式启用，平时不碰地图手势
+        context.coordinator.tapGesture = tap
         map.addGestureRecognizer(tap)
         context.coordinator.mapView = map
         return map
@@ -79,6 +84,9 @@ struct MapViewRepresentable: UIViewRepresentable {
     func updateUIView(_ map: MKMapView, context: Context) {
         let coord = context.coordinator
         coord.parent = self
+        if coord.tapGesture?.isEnabled != measuring {
+            coord.tapGesture?.isEnabled = measuring
+        }
 
         // 地图风格 / 离线覆盖层
         let wantedType: MKMapType
@@ -122,11 +130,15 @@ struct MapViewRepresentable: UIViewRepresentable {
         }
         if wanted.count > 60 { wanted = Array(wanted.prefix(60)) }
         let wantedKeys = Set(wanted.map { "\($0.0.id)|\($0.1)" })
-        let existing = map.annotations.compactMap { $0 as? PlaceAnnotation }
-        let existingKeys = Set(existing.map { $0.diffKey })
-        for ann in existing where !wantedKeys.contains(ann.diffKey) { map.removeAnnotation(ann) }
-        for (place, kind) in wanted where !existingKeys.contains("\(place.id)|\(kind)") {
-            map.addAnnotation(PlaceAnnotation(place: place, kind: kind))
+        // 标注集合没变就跳过扫描：定位/朝向回调很频繁，避免每次刷新都全量 diff 拖慢地图
+        if coord.annotationKeys != wantedKeys {
+            coord.annotationKeys = wantedKeys
+            let existing = map.annotations.compactMap { $0 as? PlaceAnnotation }
+            let existingKeys = Set(existing.map { $0.diffKey })
+            for ann in existing where !wantedKeys.contains(ann.diffKey) { map.removeAnnotation(ann) }
+            for (place, kind) in wanted where !existingKeys.contains("\(place.id)|\(kind)") {
+                map.addAnnotation(PlaceAnnotation(place: place, kind: kind))
+            }
         }
 
         // 路线覆盖层（靠 token 判断，避免每次刷新重画）
@@ -226,7 +238,7 @@ struct MapViewRepresentable: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, MKMapViewDelegate {
+    final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: MapViewRepresentable
         weak var mapView: MKMapView?
         var lastFocusToken = 0
@@ -241,6 +253,8 @@ struct MapViewRepresentable: UIViewRepresentable {
         var themeRaw = ""
         var measureKey = ""
         var measureOverlay: MeasurePolyline?
+        var tapGesture: UITapGestureRecognizer?
+        var annotationKeys: Set<String>?
         var resetHeadingToken = 0
         init(_ parent: MapViewRepresentable) { self.parent = parent }
 
@@ -250,6 +264,12 @@ struct MapViewRepresentable: UIViewRepresentable {
             let coord = map.convert(point, toCoordinateFrom: map)
             haptic(.medium)
             parent.onLongPress(coord)
+        }
+
+        // 与地图自身的 pan/pinch 同时识别，绝不吞掉拖动
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {

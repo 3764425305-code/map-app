@@ -91,6 +91,7 @@ struct ContentView: View {
                     .padding(.horizontal, 18).padding(.vertical, 11)
                     .background(Color.black.opacity(0.78), in: Capsule())
                     .padding(.bottom, 108)
+                    .allowsHitTesting(false)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -251,7 +252,8 @@ struct ContentView: View {
                 .foregroundColor(.primary)
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .glassCard(radius: 20)
-                Spacer()
+                .allowsHitTesting(false)
+                Spacer().allowsHitTesting(false)
                 styleMenu
                 Button {
                     haptic()
@@ -270,6 +272,7 @@ struct ContentView: View {
             if let status = restrictionStatus(settings: store.restriction, plate: store.licensePlate) {
                 RestrictionCapsule(status: status)
                     .padding(.horizontal, 16)
+                    .allowsHitTesting(false)
             }
 
             // 周边快捷分类
@@ -287,10 +290,10 @@ struct ContentView: View {
                                         .font(.system(size: 14, weight: .semibold))
                                 }
                                 Text(category.title)
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: 13, weight: .semibold))
                             }
                             .foregroundColor(nearbyCategory?.id == category.id ? .white : KikoTheme.ink)
-                            .padding(.horizontal, 13).frame(height: 38)
+                            .padding(.horizontal, 12).frame(height: 34)
                             .background(
                                 nearbyCategory?.id == category.id
                                     ? AnyShapeStyle(KikoTheme.primaryGradient)
@@ -305,6 +308,9 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 2)
             }
+            // 必须固定高度：不设的话横向 ScrollView 会在 VStack 里撑满全屏，
+            // 透明盖住地图把拖动全吞掉（地图滑不动的根因）
+            .frame(height: 38)
             }
             .padding(.top, 8)
 
@@ -313,6 +319,7 @@ struct ContentView: View {
                 HStack(alignment: .top) {
                     VStack(spacing: 10) {
                         SpeedBadge(speedKmh: location.speedKmh, altitude: location.altitude)
+                            .allowsHitTesting(false)
                         WeatherBadge(weather: weather, city: location.city) {
                             showWeather = true
                         }
@@ -321,8 +328,9 @@ struct ContentView: View {
                             showToast("地图已朝北")
                         }
                     }
-                    Spacer()
-                    VStack(spacing: 8) {
+                    Spacer().allowsHitTesting(false)
+                    // 右侧只留常用功能贴边，测距/家人/分享收进「更多」，不挡地图中心
+                    VStack(spacing: 6) {
                         sideButton(icon: "star.fill", color: .orange, label: "收藏") {
                             showFavorites = true
                         }
@@ -339,29 +347,46 @@ struct ContentView: View {
                                    label: "停车") {
                             showParking = true
                         }
-                        sideButton(icon: "ruler.fill",
-                                   color: measuring ? .red : KikoTheme.teal,
-                                   label: "测距") {
-                            toggleMeasuring()
+                        Menu {
+                            Button {
+                                toggleMeasuring()
+                            } label: {
+                                Label(measuring ? "退出测距" : "测距", systemImage: "ruler")
+                            }
+                            Button {
+                                showFamily = true
+                            } label: {
+                                Label("家人位置", systemImage: "person.2")
+                            }
+                            Button {
+                                shareCurrentLocation()
+                            } label: {
+                                Label("分享位置", systemImage: "square.and.arrow.up")
+                            }
+                        } label: {
+                            VStack(spacing: 1) {
+                                Image(systemName: "ellipsis.circle.fill")
+                                    .font(.system(size: 17, weight: .semibold))
+                                Text("更多").font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundColor(measuring ? .red : KikoTheme.teal)
+                            .frame(width: 44, height: 42)
+                            .glassCard(radius: 15)
                         }
-                        sideButton(icon: "person.2.fill", color: .pink, label: "家人") {
-                            showFamily = true
-                        }
-                        sideButton(icon: "square.and.arrow.up", color: KikoTheme.blue, label: "分享") {
-                            shareCurrentLocation()
-                        }
+                        .buttonStyle(PressStyle())
                     }
                 }
-                .padding(.horizontal, 16)
-                Spacer()
+                .padding(.leading, 10)
+                .padding(.trailing, 8)
+                Spacer().allowsHitTesting(false)
             }
-            .padding(.top, 150)
+            .padding(.top, 142)
             .padding(.bottom, 104)
 
             // 轨迹记录中 / 查看轨迹提示条
             if recorder.recording || displayTrack != nil {
                 VStack {
-                    Spacer()
+                    Spacer().allowsHitTesting(false)
                     HStack(spacing: 8) {
                         Circle().fill(recorder.recording ? Color.red : Color.orange)
                             .frame(width: 9, height: 9)
@@ -391,7 +416,7 @@ struct ContentView: View {
             // 清除搜索标注
             if !showSearch, !search.results.isEmpty, !route.isActive, !showNearbyList, !measuring {
                 VStack {
-                    Spacer()
+                    Spacer().allowsHitTesting(false)
                     Button {
                         haptic()
                         search.results = []
@@ -411,7 +436,7 @@ struct ContentView: View {
             // 底部卡片：测距 > 路线 > 商家详情 > 周边列表
             if measuring, !showSearch {
                 VStack {
-                    Spacer()
+                    Spacer().allowsHitTesting(false)
                     MeasurePanel(points: measurePoints,
                                  onUndo: { if !measurePoints.isEmpty { measurePoints.removeLast() } },
                                  onClear: { measurePoints = [] },
@@ -422,7 +447,7 @@ struct ContentView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if route.isActive, !showSearch {
                 VStack {
-                    Spacer()
+                    Spacer().allowsHitTesting(false)
                     RoutePanel(route: route,
                                onTransportChange: { mode in
                                    route.changeTransport(mode, from: location.location)
@@ -438,7 +463,7 @@ struct ContentView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let place = store.selectedPlace, !showSearch {
                 VStack {
-                    Spacer()
+                    Spacer().allowsHitTesting(false)
                     PlaceDetailCard(
                         place: place,
                         distance: distanceText(from: location.location, to: place),
@@ -456,7 +481,7 @@ struct ContentView: View {
             }
             if showNearbyList, !showSearch, !route.isActive, store.selectedPlace == nil, !measuring {
                 VStack {
-                    Spacer()
+                    Spacer().allowsHitTesting(false)
                     nearbyListPanel
                         .padding(.horizontal, 16)
                         .padding(.bottom, 96)
@@ -590,12 +615,12 @@ struct ContentView: View {
             action()
         } label: {
             VStack(spacing: 1) {
-                Image(systemName: icon).font(.system(size: 19, weight: .semibold))
-                Text(label).font(.system(size: 10, weight: .semibold))
+                Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                Text(label).font(.system(size: 9, weight: .semibold))
             }
             .foregroundColor(color)
-            .frame(width: 50, height: 46)
-            .glassCard(radius: 18)
+            .frame(width: 44, height: 42)
+            .glassCard(radius: 15)
         }
         .buttonStyle(PressStyle())
     }

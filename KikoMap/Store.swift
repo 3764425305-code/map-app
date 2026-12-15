@@ -416,6 +416,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         manager.desiredAccuracy = kCLLocationAccuracyBest
         // 节流：移动 5 米才回调一次，避免地图页频繁刷新卡顿
         manager.distanceFilter = 5
+        manager.headingFilter = 2 // 朝向变化 2 度才回调，减少地图页刷新
         manager.activityType = .automotiveNavigation
     }
 
