@@ -66,7 +66,8 @@ struct ContentView: View {
     @State private var showTools = false // 功能按钮默认收起成顶部悬浮按钮
     @State private var showNearbyChips = false // 周边分类默认隐藏，功能菜单里点「周边」才出现
     @State private var showInfoDetail = false // 左下小胶囊展开详情
-    @State private var mapHeading: Double = 0 // 地图相机朝向，旋转了才显示回正按钮
+    @State private var mapHeading: Double = 0 // 地图相机朝向，指南针指针随之转
+    @State private var followHeadingMode = false // 长按指南针切换：地图随手机方向转
     @FocusState private var searchFocused: Bool
     @Namespace private var navNamespace
 
@@ -247,6 +248,7 @@ struct ContentView: View {
                     : (displayTrack?.points.map { $0.coordinate } ?? []),
                 trackToken: recorder.recording ? "recording" : (displayTrack?.id ?? ""),
                 followUser: route.state == .navigating,
+                headingFollow: followHeadingMode,
                 parkingPlace: store.parkingRecord?.place,
                 measuring: measuring,
                 measurePoints: measurePoints,
@@ -255,8 +257,9 @@ struct ContentView: View {
                 },
                 resetHeadingToken: resetHeadingToken,
                 onCameraHeadingChange: { heading in
-                    // 朝向变化 ≥5 度才刷新界面（回正按钮显隐/旋转够用了）
-                    if abs(heading - mapHeading) > 5 { mapHeading = heading }
+                    // 朝向变化 ≥2 度才刷新界面（指南针指针够顺，又不拖 XS Max）
+                    let diff = abs(heading - mapHeading)
+                    if min(diff, 360 - diff) > 2 { mapHeading = heading }
                 }
             )
             .ignoresSafeArea()
@@ -366,23 +369,27 @@ struct ContentView: View {
                     .padding(.bottom, 104)
             }
 
-            // 右下角：地图旋转了才出现的回正按钮 + 定位小圆钮
+            // 右下角：常驻小指南针（点按回正北方，长按切换跟随朝向）+ 定位小圆钮
+            // 导航清屏时也保留，方便看方向
             VStack(spacing: 10) {
-                if abs(mapHeading.truncatingRemainder(dividingBy: 360)) > 3 {
-                    Button {
-                        haptic()
-                        resetHeadingToken += 1
-                    } label: {
-                        Image(systemName: "location.north.fill")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.red)
-                            .rotationEffect(.degrees(-mapHeading))
-                            .frame(width: 44, height: 44)
-                            .glassCard(radius: 22)
-                    }
-                    .buttonStyle(PressStyle())
-                    .transition(.scale.combined(with: .opacity))
-                }
+                CompassButton(location: location,
+                              mapHeading: mapHeading,
+                              followMode: followHeadingMode || navigating,
+                              onTap: {
+                                  haptic()
+                                  followHeadingMode = false
+                                  resetHeadingToken += 1
+                              },
+                              onLongPress: {
+                                  haptic(.medium)
+                                  if navigating {
+                                      showToast("导航中已在跟随朝向")
+                                  } else {
+                                      followHeadingMode.toggle()
+                                      if followHeadingMode, !location.authorized { location.request() }
+                                      showToast(followHeadingMode ? "已开启跟随朝向，地图随手机方向转" : "已关闭跟随朝向")
+                                  }
+                              })
                 Button {
                     haptic()
                     if location.authorized { locateToken += 1 } else { location.request() }
@@ -398,7 +405,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(.trailing, 12)
             .padding(.bottom, navigating ? 84 : 104)
-            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: abs(mapHeading) > 3)
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: navigating)
 
             // 功能按钮收进顶部空白处的一个悬浮按钮，默认收起不挡地图（导航中隐藏）
             if !navigating {
@@ -1058,5 +1065,72 @@ struct InfoCapsuleView: View, Equatable {
             Text(text).font(.system(size: 14, weight: .semibold))
                 .foregroundColor(KikoTheme.ink)
         }
+    }
+}
+
+/// 常驻小指南针：红白指针指北（随地图朝向转），下方小字显示当前方向。
+/// 独立小视图观察定位朝向（已节流），不拖整个地图页重绘。
+/// 点按回正北方，长按切换跟随朝向（由父视图处理）。
+struct CompassButton: View {
+    @ObservedObject var location: LocationManager
+    var mapHeading: Double
+    var followMode: Bool
+    var onTap: () -> Void
+    var onLongPress: () -> Void
+    @State private var pressed = false
+    @State private var longPressFiredAt: Date?
+
+    var body: some View {
+        VStack(spacing: 1) {
+            ZStack {
+                Circle()
+                    .stroke(followMode ? KikoTheme.teal.opacity(0.55) : Color.primary.opacity(0.12),
+                            lineWidth: followMode ? 2 : 1)
+                    .frame(width: 34, height: 34)
+                // 红端指北：地图转了多少，指针反着转多少，始终指向真正的北
+                VStack(spacing: 0) {
+                    Image(systemName: "arrowtriangle.up.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.red)
+                    Image(systemName: "arrowtriangle.down.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.secondary.opacity(0.7))
+                }
+                .rotationEffect(.degrees(-mapHeading))
+                .animation(.easeOut(duration: 0.2), value: mapHeading)
+                Text("北")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.red)
+                    .offset(y: -21)
+                    .rotationEffect(.degrees(-mapHeading))
+                    .animation(.easeOut(duration: 0.2), value: mapHeading)
+            }
+            .frame(height: 38)
+            Text(location.headingDegrees.map {
+                    "\(headingDirectionText($0)) \(Int($0.rounded()))°"
+                 } ?? "指南针")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(followMode ? KikoTheme.teal : .secondary)
+                .lineLimit(1)
+        }
+        .frame(width: 52)
+        .padding(.vertical, 5)
+        .glassCard(radius: 18)
+        .scaleEffect(pressed ? 0.95 : 1)
+        .opacity(pressed ? 0.85 : 1)
+        .animation(.spring(response: 0.32, dampingFraction: 0.72), value: pressed)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        // 点按回正、长按切换跟随：长按触发后吞掉随后的点按，避免两个都执行
+        .onLongPressGesture(minimumDuration: 0.5, pressing: { pressing in
+            pressed = pressing
+        }, perform: {
+            longPressFiredAt = Date()
+            onLongPress()
+        })
+        .onTapGesture {
+            if let fired = longPressFiredAt, Date().timeIntervalSince(fired) < 0.6 { return }
+            onTap()
+        }
+        .accessibilityLabel("指南针，点按回正北方，长按切换跟随朝向")
     }
 }

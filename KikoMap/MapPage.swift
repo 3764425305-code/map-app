@@ -47,6 +47,8 @@ struct MapViewRepresentable: UIViewRepresentable {
     var trackToken: String = ""
     /// 导航中跟随用户
     var followUser: Bool = false
+    /// 长按指南针开启的跟随朝向（地图随手机方向转）
+    var headingFollow: Bool = false
     /// 停车点标注
     var parkingPlace: PlaceItem?
     /// 测距模式与点
@@ -55,7 +57,7 @@ struct MapViewRepresentable: UIViewRepresentable {
     var onMapTap: ((CLLocationCoordinate2D) -> Void)?
     /// 指南针点按回正（token 变化时地图朝北）
     var resetHeadingToken: Int = 0
-    /// 地图相机朝向变化回调（旋转了才显示回正按钮）
+    /// 地图相机朝向变化回调（指南针指针随之转）
     var onCameraHeadingChange: ((Double) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -64,7 +66,7 @@ struct MapViewRepresentable: UIViewRepresentable {
         let map = MKMapView()
         map.delegate = context.coordinator
         map.showsUserLocation = true
-        map.showsCompass = false // 自带指南针常驻太挡视野，用旋转才出现的回正按钮代替
+        map.showsCompass = false // 用自绘小指南针（右下定位钮上方常驻），不用系统自带的
         map.showsScale = false
         // 地图自带商家 POI 可点选（iOS 16 selectableMapFeatures），不设这个点商家没反应
         map.selectableMapFeatures = [.pointsOfInterest]
@@ -224,10 +226,11 @@ struct MapViewRepresentable: UIViewRepresentable {
             }
         }
 
-        // 导航跟随
-        if coord.followUser != followUser {
-            coord.followUser = followUser
-            map.setUserTrackingMode(followUser ? .followWithHeading : .none, animated: true)
+        // 跟随朝向：导航中或长按指南针开启时，地图随手机方向转
+        let wantTracking = followUser || headingFollow
+        if coord.followUser != wantTracking {
+            coord.followUser = wantTracking
+            map.setUserTrackingMode(wantTracking ? .followWithHeading : .none, animated: true)
         }
 
         // 跳转
