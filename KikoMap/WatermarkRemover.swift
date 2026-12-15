@@ -160,8 +160,16 @@ enum WatermarkRemover {
     }
 
     static func saveToPhotos(_ url: URL) async throws {
-        try await PHPhotoLibrary.shared().performChanges {
-            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw LinkWatermark.ResolveError.noPhotoPermission
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)
+            }
+        } catch {
+            throw LinkWatermark.ResolveError.saveFailed
         }
     }
 }
