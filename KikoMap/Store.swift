@@ -409,14 +409,17 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     var onLocationUpdate: ((CLLocation) -> Void)?
     private let manager = CLLocationManager()
     private var geocodedFor: CLLocation?
+    /// 上次发布到界面的定位（节流用，导航/轨迹回调不受影响）
+    private var lastPublishedLocation: CLLocation?
+    private var lastPublishedAt: Date = .distantPast
 
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        // 节流：移动 5 米才回调一次，避免地图页频繁刷新卡顿
-        manager.distanceFilter = 5
-        manager.headingFilter = 2 // 朝向变化 2 度才回调，减少地图页刷新
+        // 节流（XS Max 老机器）：平时移动 12 米才回调，导航/记录时才加密
+        manager.distanceFilter = 12
+        manager.headingFilter = 5 // 朝向变化 5 度才回调，减少地图页刷新
         manager.activityType = .automotiveNavigation
     }
 
@@ -424,6 +427,9 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     func setBackgroundUpdates(_ on: Bool) {
         manager.allowsBackgroundLocationUpdates = on
         manager.pausesLocationUpdatesAutomatically = !on
+        // 导航/轨迹记录时加密定位，平时省电防卡
+        manager.distanceFilter = on ? 5 : 12
+        manager.desiredAccuracy = on ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyBest
         if on { manager.startUpdatingLocation() }
     }
 
@@ -452,13 +458,21 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
-        location = loc
+        // 界面发布节流：移动 ≥10 米或隔 ≥3 秒才发布，避免整个地图页跟着每秒重绘
+        // （导航推进/轨迹记录走 onLocationUpdate 回调，每次都给，不受节流影响）
+        let moved = lastPublishedLocation.map { $0.distance(from: loc) } ?? .infinity
+        if moved >= 10 || Date().timeIntervalSince(lastPublishedAt) >= 3 {
+            location = loc
+            lastPublishedLocation = loc
+            lastPublishedAt = Date()
+        }
         let kmh = loc.speed >= 0 ? loc.speed * 3.6 : 0
-        if abs(kmh - speedKmh) >= 0.5 || (kmh == 0 && speedKmh != 0) {
+        // 速度只在整数 km/h 变化时发布（界面只显示整数）
+        if Int(kmh.rounded()) != Int(speedKmh.rounded()) {
             speedKmh = kmh
         }
         if loc.verticalAccuracy >= 0 {
-            if altitude == nil || abs((altitude ?? 0) - loc.altitude) >= 1 {
+            if altitude == nil || abs((altitude ?? 0) - loc.altitude) >= 2 {
                 altitude = loc.altitude
             }
         }
@@ -467,7 +481,10 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
             geocodedFor = loc
             CLGeocoder().reverseGeocodeLocation(loc) { [weak self] placemarks, _ in
                 if let p = placemarks?.first {
-                    DispatchQueue.main.async { self?.city = p.locality ?? p.subAdministrativeArea ?? p.administrativeArea }
+                    let name = p.locality ?? p.subAdministrativeArea ?? p.administrativeArea
+                    DispatchQueue.main.async {
+                        if self?.city != name { self?.city = name }
+                    }
                 }
             }
         }
@@ -476,7 +493,11 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let value = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
         guard value >= 0 else { return }
-        if headingDegrees == nil || abs((headingDegrees ?? 0) - value) >= 1 {
+        // 朝向变化 ≥3 度才发布（处理 359°→1° 的跨零）
+        if let old = headingDegrees {
+            let diff = abs(old - value)
+            if min(diff, 360 - diff) >= 3 { headingDegrees = value }
+        } else {
             headingDegrees = value
         }
     }

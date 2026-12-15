@@ -19,6 +19,7 @@ struct ProfileView: View {
     @State private var showClearHistory = false
     @StateObject private var voicePreview = VoicePreviewPlayer()
     @State private var voiceOptions: [VoiceOption] = VoiceCatalog.options()
+    @State private var showVoiceOptions = false
     @State private var sharePlace: PlaceItem?
 
     private let ink = Color(red: 0.07, green: 0.13, blue: 0.16)
@@ -26,7 +27,7 @@ struct ProfileView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 24) {
                 heroCard
                 themeSection
                 carSection
@@ -147,7 +148,7 @@ struct ProfileView: View {
             .padding(22)
         }
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-        .shadow(color: store.theme.primary.opacity(0.35), radius: 26, x: 0, y: 14)
+        .shadow(color: store.theme.primary.opacity(0.30), radius: 10, x: 0, y: 5)
     }
 
     private var dividerLine: some View {
@@ -417,11 +418,45 @@ struct ProfileView: View {
         store.restriction = settings
     }
 
-    // 导航语音：系统中文语音 + 几个外语语音，可试听，语速三档
+    // 导航语音：默认收起一行，点开展开语音列表 + 语速，可试听
+    private var currentVoiceName: String {
+        voiceOptions.first { $0.id == store.voiceIdentifier }?.name ?? "系统默认"
+    }
+
+    private var currentVoiceLanguage: String {
+        voiceOptions.first { $0.id == store.voiceIdentifier }?.languageLabel ?? "普通话"
+    }
+
     private var voiceSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("导航语音", icon: "speaker.wave.2.fill")
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            Button {
+                haptic()
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
+                    showVoiceOptions.toggle()
+                }
+            } label: {
+                HStack(spacing: 13) {
+                    rowIcon("speaker.wave.2.fill", mint)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("导航语音：\(currentVoiceName)")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(ink).lineLimit(1)
+                        Text("\(currentVoiceLanguage) · 语速\(store.speechRate.rawValue)")
+                            .font(.system(size: 13)).foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.secondary)
+                        .rotationEffect(.degrees(showVoiceOptions ? 90 : 0))
+                }
+                .padding(.horizontal, 15).padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+
+            if showVoiceOptions {
+                Divider().padding(.leading, 66)
                 HStack(spacing: 13) {
                     rowIcon("gauge.with.needle.fill", mint)
                     Text("语速").font(.system(size: 16)).foregroundColor(ink)
@@ -443,11 +478,14 @@ struct ProfileView: View {
                     Divider().padding(.leading, 66)
                     voiceRow(option: option)
                 }
+
+                Text("点一行选中并试听；没选过默认普通话。语音是系统自带的，不用下载。")
+                    .font(.system(size: 13)).foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 15).padding(.top, 10).padding(.bottom, 14)
             }
-            .glassCard(radius: 26)
-            Text("点一行选中并试听；没选过默认普通话。语音是系统自带的，不用下载。")
-                .font(.system(size: 13)).foregroundColor(.secondary)
         }
+        .glassCard(radius: 26)
     }
 
     private func voiceRow(option: VoiceOption?) -> some View {
@@ -840,7 +878,7 @@ struct ChangelogView: View {
                     .background(LinearGradient(colors: [Color(red: 0.1, green: 0.55, blue: 1), Color(red: 0.04, green: 0.42, blue: 0.95)],
                                                startPoint: .top, endPoint: .bottom),
                                 in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .shadow(color: Color.blue.opacity(0.35), radius: 16, x: 0, y: 8)
+                    .shadow(color: Color.blue.opacity(0.30), radius: 8, x: 0, y: 4)
             }
             .buttonStyle(PressStyle())
             .padding(.top, 18)

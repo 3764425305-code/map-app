@@ -115,11 +115,12 @@ struct MapViewRepresentable: UIViewRepresentable {
             wanted.append((sel, .selected)); seen.insert(sel.id)
         }
         if store.showAnnotations {
-            for place in store.favorites where !seen.contains(place.id) {
+            // 收藏标注上限 20（XS Max 上标注越多滑动越掉帧）
+            for place in store.favorites.prefix(20) where !seen.contains(place.id) {
                 wanted.append((place, .favorite)); seen.insert(place.id)
             }
         }
-        for place in searchResults.prefix(25) where !seen.contains(place.id) {
+        for place in searchResults.prefix(15) where !seen.contains(place.id) {
             wanted.append((place, .search)); seen.insert(place.id)
         }
         if let parking = parkingPlace, !seen.contains(parking.id) {
@@ -130,7 +131,7 @@ struct MapViewRepresentable: UIViewRepresentable {
                                   address: "", coordinate: coord)
             wanted.append((point, .measure(index + 1)))
         }
-        if wanted.count > 60 { wanted = Array(wanted.prefix(60)) }
+        if wanted.count > 35 { wanted = Array(wanted.prefix(35)) }
         let wantedKeys = Set(wanted.map { "\($0.0.id)|\($0.1)" })
         // 标注集合没变就跳过扫描：定位/朝向回调很频繁，避免每次刷新都全量 diff 拖慢地图
         if coord.annotationKeys != wantedKeys {
@@ -170,7 +171,14 @@ struct MapViewRepresentable: UIViewRepresentable {
             coord.trackKey = trackKey
             if let old = coord.trackOverlay { map.removeOverlay(old); coord.trackOverlay = nil }
             if trackCoordinates.count >= 2 {
-                let line = TrackPolyline(coordinates: trackCoordinates, count: trackCoordinates.count)
+                // 长轨迹抽稀到约 600 点再画，形状基本不变、重建快很多
+                var coords = trackCoordinates
+                if coords.count > 600 {
+                    let stride = Double(coords.count) / 600.0
+                    coords = (0..<600).map { trackCoordinates[Int(Double($0) * stride)] }
+                    coords.append(trackCoordinates[trackCoordinates.count - 1])
+                }
+                let line = TrackPolyline(coordinates: coords, count: coords.count)
                 coord.trackOverlay = line
                 map.addOverlay(line, level: .aboveRoads)
             }
@@ -194,8 +202,8 @@ struct MapViewRepresentable: UIViewRepresentable {
             }
         }
 
-        // 测距线
-        let measureKey = measurePoints.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";")
+        // 测距线（key 只用点数+最后一点，避免每次刷新拼整串）
+        let measureKey = measurePoints.last.map { "\(measurePoints.count)|\($0.latitude),\($0.longitude)" } ?? "0"
         if coord.measureKey != measureKey {
             coord.measureKey = measureKey
             if let old = coord.measureOverlay { map.removeOverlay(old); coord.measureOverlay = nil }
@@ -258,6 +266,10 @@ struct MapViewRepresentable: UIViewRepresentable {
         var tapGesture: UITapGestureRecognizer?
         var annotationKeys: Set<String>?
         var resetHeadingToken = 0
+        // 标注图标静态缓存，避免每次出标注都重新生成 SF Symbol 图片
+        static let starImage = UIImage(systemName: "star.fill")
+        static let pinImage = UIImage(systemName: "mappin")
+        static let pinCircleImage = UIImage(systemName: "mappin.circle.fill")
         init(_ parent: MapViewRepresentable) { self.parent = parent }
 
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -296,13 +308,13 @@ struct MapViewRepresentable: UIViewRepresentable {
             switch placeAnn.kind {
             case .favorite:
                 view?.markerTintColor = .systemOrange
-                view?.glyphImage = UIImage(systemName: "star.fill")
+                view?.glyphImage = Coordinator.starImage
             case .search:
                 view?.markerTintColor = .systemBlue
-                view?.glyphImage = UIImage(systemName: "mappin")
+                view?.glyphImage = Coordinator.pinImage
             case .selected:
                 view?.markerTintColor = parent.store.theme.primaryUIColor
-                view?.glyphImage = UIImage(systemName: "mappin.circle.fill")
+                view?.glyphImage = Coordinator.pinCircleImage
                 view?.glyphText = nil
             case .parking:
                 view?.markerTintColor = .systemBlue
@@ -371,10 +383,12 @@ struct MapViewRepresentable: UIViewRepresentable {
             DispatchQueue.main.async { self.parent.onCameraHeadingChange?(heading) }
             let newRegion = mapView.region
             DispatchQueue.main.async {
+                // region 只用来定搜索中心：挪动超过画面 2% 才回写，
+                // 避免每次滑完地图都触发整个界面重绘
                 let old = self.parent.region
-                if abs(old.center.latitude - newRegion.center.latitude) > 0.00001
-                    || abs(old.center.longitude - newRegion.center.longitude) > 0.00001
-                    || abs(old.span.latitudeDelta - newRegion.span.latitudeDelta) > 0.00001 {
+                if abs(old.center.latitude - newRegion.center.latitude) > newRegion.span.latitudeDelta * 0.02
+                    || abs(old.center.longitude - newRegion.center.longitude) > newRegion.span.longitudeDelta * 0.02
+                    || abs(old.span.latitudeDelta - newRegion.span.latitudeDelta) > newRegion.span.latitudeDelta * 0.05 {
                     self.parent.region = newRegion
                 }
             }
@@ -416,7 +430,7 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
             self.completer.queryFragment = trimmed
         }
         debounceWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
     func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
@@ -459,7 +473,7 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
                 places.sort { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: user)
                     < CLLocation(latitude: $1.latitude, longitude: $1.longitude).distance(from: user) }
             }
-            results = Array(places.prefix(20))
+            results = Array(places.prefix(15))
             if results.isEmpty { errorText = "附近没找到，换个词试试" }
         } else if let error {
             errorText = "搜索失败：\(error.localizedDescription)"
@@ -497,7 +511,7 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
                         CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: origin)
                             < CLLocation(latitude: $1.latitude, longitude: $1.longitude).distance(from: origin)
                     }
-                    self.results = Array(places.prefix(20))
+                    self.results = Array(places.prefix(15))
                 } else if let error {
                     self.errorText = "附近没找到\(category.title)：\(error.localizedDescription)"
                     self.results = []

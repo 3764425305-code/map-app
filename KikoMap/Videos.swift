@@ -202,7 +202,7 @@ struct VideosView: View {
                 .ignoresSafeArea()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     header
                     importButtons
                     watermarkButton
@@ -296,7 +296,7 @@ struct VideosView: View {
             .background(LinearGradient(colors: [mint, KikoTheme.teal],
                                        startPoint: .leading, endPoint: .trailing),
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: mint.opacity(0.4), radius: 14, x: 0, y: 7)
+            .shadow(color: mint.opacity(0.4), radius: 7, x: 0, y: 3)
         }
         .buttonStyle(PressStyle())
         .disabled(library.importing)
@@ -319,7 +319,7 @@ struct VideosView: View {
                                                 Color(red: 0.85, green: 0.30, blue: 0.65)],
                                        startPoint: .leading, endPoint: .trailing),
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: Color(red: 0.45, green: 0.30, blue: 0.95).opacity(0.4), radius: 14, x: 0, y: 7)
+            .shadow(color: Color(red: 0.45, green: 0.30, blue: 0.95).opacity(0.4), radius: 7, x: 0, y: 3)
         }
         .buttonStyle(PressStyle())
     }

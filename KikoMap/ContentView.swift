@@ -12,23 +12,24 @@ struct PressStyle: ButtonStyle {
 }
 
 extension View {
-    /// 玻璃拟态卡片：只用在小卡片上，大面积面板用实底防卡顿
+    /// 卡片底：实色半透明代替毛玻璃（XS Max 上 blur 是掉帧大户，实色几乎同观感）
     func glassCard(radius: CGFloat = 26) -> some View {
         self
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background(Color(.systemBackground).opacity(0.94),
+                        in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(Color.white.opacity(0.55), lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.12), radius: 22, x: 0, y: 10)
+            .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
     }
 
-    /// 大面板实底（搜索面板等），避免大面积毛玻璃拖慢地图
+    /// 大面板实底（搜索面板等）
     func solidPanel(radius: CGFloat = 30) -> some View {
         self
             .background(Color(.systemBackground).opacity(0.97),
                         in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(Color.black.opacity(0.06), lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.16), radius: 24, x: 0, y: 12)
+            .shadow(color: Color.black.opacity(0.14), radius: 10, x: 0, y: 5)
     }
 }
 
@@ -236,7 +237,8 @@ struct ContentView: View {
                 },
                 resetHeadingToken: resetHeadingToken,
                 onCameraHeadingChange: { heading in
-                    if abs(heading - mapHeading) > 2 { mapHeading = heading }
+                    // 朝向变化 ≥5 度才刷新界面（回正按钮显隐/旋转够用了）
+                    if abs(heading - mapHeading) > 5 { mapHeading = heading }
                 }
             )
             .ignoresSafeArea()
@@ -304,10 +306,10 @@ struct ContentView: View {
                             .background(
                                 nearbyCategory?.id == category.id
                                     ? AnyShapeStyle(KikoTheme.primaryGradient)
-                                    : AnyShapeStyle(.ultraThinMaterial),
+                                    : AnyShapeStyle(Color(.systemBackground).opacity(0.94)),
                                 in: Capsule())
                             .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 1))
-                            .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
+                            .shadow(color: Color.black.opacity(0.08), radius: 5, x: 0, y: 2)
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -326,7 +328,10 @@ struct ContentView: View {
 
             // 左下角一个小胶囊：速度 + 天气，点开才看海拔/指南针/天气详情
             if !showSearch, !route.isActive, store.selectedPlace == nil, !measuring, !showNearbyList {
-                infoCapsule
+                InfoCapsuleView(location: location, weather: weather,
+                                showDetail: $showInfoDetail,
+                                onWeatherDetail: { showWeather = true })
+                    .equatable()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.leading, 12)
                     .padding(.bottom, 104)
@@ -618,7 +623,7 @@ struct ContentView: View {
                     .frame(width: 50, height: 50)
                     .background(KikoTheme.primaryGradient, in: Circle())
                     .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 1))
-                    .shadow(color: KikoTheme.teal.opacity(0.45), radius: 14, x: 0, y: 7)
+                    .shadow(color: KikoTheme.teal.opacity(0.40), radius: 7, x: 0, y: 3)
                     // 测距进行中：收起状态也给红点提示
                     if measuring {
                         Circle().fill(Color.red)
@@ -728,81 +733,6 @@ struct ContentView: View {
                         .offset(x: 2, y: -2)
                 }
             }
-        }
-    }
-
-    // 左下小胶囊：平时只有速度+天气温度，点开展开海拔/指南针/天气
-    private var infoCapsule: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if showInfoDetail {
-                VStack(alignment: .leading, spacing: 7) {
-                    if let altitude = location.altitude {
-                        infoRow(icon: "mountain.2.fill", text: "海拔 \(Int(altitude.rounded())) 米")
-                    }
-                    infoRow(icon: "safari.fill",
-                            text: location.headingDegrees.map {
-                                "\(headingDirectionText($0)) \(Int($0.rounded()))°"
-                            } ?? "指南针暂无数据")
-                    if let snap = weather.snapshot {
-                        let info = weatherDescription(code: snap.weatherCode, isDay: snap.isDay)
-                        let range = (snap.todayMin != nil && snap.todayMax != nil)
-                            ? " \(Int(snap.todayMin!.rounded()))°~\(Int(snap.todayMax!.rounded()))°" : ""
-                        infoRow(icon: info.icon, text: "\(info.text)\(range)")
-                    }
-                    Button {
-                        haptic()
-                        showInfoDetail = false
-                        showWeather = true
-                    } label: {
-                        Text("天气详情")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 12).frame(height: 30)
-                            .background(KikoTheme.primaryGradient, in: Capsule())
-                    }
-                    .buttonStyle(PressStyle())
-                }
-                .padding(12)
-                .glassCard(radius: 20)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            Button {
-                haptic()
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                    showInfoDetail.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Text("\(Int(location.speedKmh.rounded()))")
-                        .font(.system(size: 19, weight: .bold, design: .rounded))
-                        .foregroundColor(KikoTheme.ink)
-                    Text("km/h").font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.secondary)
-                    if let snap = weather.snapshot {
-                        Divider().frame(height: 16)
-                        Image(systemName: weatherDescription(code: snap.weatherCode, isDay: snap.isDay).icon)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.orange)
-                        Text("\(Int(snap.temperature.rounded()))°")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundColor(KikoTheme.ink)
-                    }
-                }
-                .padding(.horizontal, 13).frame(height: 40)
-                .glassCard(radius: 20)
-            }
-            .buttonStyle(PressStyle())
-        }
-    }
-
-    private func infoRow(icon: String, text: String) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(KikoTheme.teal)
-                .frame(width: 18)
-            Text(text).font(.system(size: 14, weight: .semibold))
-                .foregroundColor(KikoTheme.ink)
         }
     }
 
@@ -974,7 +904,7 @@ struct ContentView: View {
                     in: RoundedRectangle(cornerRadius: 34, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous)
             .stroke(Color.white.opacity(0.18), lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 12)
+        .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 5)
         .padding(.bottom, 14)
     }
 
@@ -994,11 +924,98 @@ struct ContentView: View {
                 if tab == index {
                     RoundedRectangle(cornerRadius: 27, style: .continuous)
                         .fill(KikoTheme.primaryGradient)
-                        .shadow(color: KikoTheme.mint.opacity(0.45), radius: 10, x: 0, y: 4)
+                        .shadow(color: KikoTheme.mint.opacity(0.40), radius: 6, x: 0, y: 3)
                         .matchedGeometryEffect(id: "navHighlight", in: navNamespace)
                 }
             }
         }
         .buttonStyle(PressStyle())
+    }
+}
+
+/// 左下小胶囊：平时只有速度+天气温度，点开展开海拔/指南针/天气。
+/// 独立小视图 + Equatable：定位/朝向高频回调只刷新它自己，不拖整个地图页重绘。
+struct InfoCapsuleView: View, Equatable {
+    @ObservedObject var location: LocationManager
+    @ObservedObject var weather: WeatherService
+    @Binding var showDetail: Bool
+    var onWeatherDetail: () -> Void
+
+    static func == (lhs: InfoCapsuleView, rhs: InfoCapsuleView) -> Bool {
+        lhs.showDetail == rhs.showDetail
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showDetail {
+                VStack(alignment: .leading, spacing: 7) {
+                    if let altitude = location.altitude {
+                        infoRow(icon: "mountain.2.fill", text: "海拔 \(Int(altitude.rounded())) 米")
+                    }
+                    infoRow(icon: "safari.fill",
+                            text: location.headingDegrees.map {
+                                "\(headingDirectionText($0)) \(Int($0.rounded()))°"
+                            } ?? "指南针暂无数据")
+                    if let snap = weather.snapshot {
+                        let info = weatherDescription(code: snap.weatherCode, isDay: snap.isDay)
+                        let range = (snap.todayMin != nil && snap.todayMax != nil)
+                            ? " \(Int(snap.todayMin!.rounded()))°~\(Int(snap.todayMax!.rounded()))°" : ""
+                        infoRow(icon: info.icon, text: "\(info.text)\(range)")
+                    }
+                    Button {
+                        haptic()
+                        showDetail = false
+                        onWeatherDetail()
+                    } label: {
+                        Text("天气详情")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(KikoTheme.primaryGradient, in: Capsule())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .padding(12)
+                .glassCard(radius: 20)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            Button {
+                haptic()
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    showDetail.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("\(Int(location.speedKmh.rounded()))")
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                        .foregroundColor(KikoTheme.ink)
+                    Text("km/h").font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    if let snap = weather.snapshot {
+                        Divider().frame(height: 16)
+                        Image(systemName: weatherDescription(code: snap.weatherCode, isDay: snap.isDay).icon)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.orange)
+                        Text("\(Int(snap.temperature.rounded()))°")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundColor(KikoTheme.ink)
+                    }
+                }
+                .padding(.horizontal, 13).frame(height: 40)
+                .glassCard(radius: 20)
+            }
+            .buttonStyle(PressStyle())
+        }
+    }
+
+    private func infoRow(icon: String, text: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(KikoTheme.teal)
+                .frame(width: 18)
+            Text(text).font(.system(size: 14, weight: .semibold))
+                .foregroundColor(KikoTheme.ink)
+        }
     }
 }

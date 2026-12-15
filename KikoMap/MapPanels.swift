@@ -32,7 +32,7 @@ struct PrimaryButton: View {
             .frame(height: 50)
             .background(KikoTheme.primaryGradient,
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: KikoTheme.mint.opacity(0.4), radius: 14, x: 0, y: 7)
+            .shadow(color: KikoTheme.mint.opacity(0.35), radius: 7, x: 0, y: 3)
         }
         .buttonStyle(PressStyle())
     }
@@ -503,17 +503,27 @@ struct FavoritesRecentsSheet: View {
     }
 }
 
-func relativeTimeText(_ date: Date) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "zh_CN")
-    if Calendar.current.isDateInToday(date) {
-        formatter.dateFormat = "今天 HH:mm"
-    } else if Calendar.current.isDateInYesterday(date) {
-        formatter.dateFormat = "昨天 HH:mm"
-    } else {
-        formatter.dateFormat = "M月d日 HH:mm"
+private let relativeTimeFormatters: [String: DateFormatter] = {
+    var dict: [String: DateFormatter] = [:]
+    for format in ["今天 HH:mm", "昨天 HH:mm", "M月d日 HH:mm"] {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = format
+        dict[format] = formatter
     }
-    return formatter.string(from: date)
+    return dict
+}()
+
+func relativeTimeText(_ date: Date) -> String {
+    let format: String
+    if Calendar.current.isDateInToday(date) {
+        format = "今天 HH:mm"
+    } else if Calendar.current.isDateInYesterday(date) {
+        format = "昨天 HH:mm"
+    } else {
+        format = "M月d日 HH:mm"
+    }
+    return relativeTimeFormatters[format]?.string(from: date) ?? ""
 }
 
 // MARK: - 轨迹

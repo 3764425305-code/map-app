@@ -132,6 +132,9 @@ final class RouteModel: NSObject, ObservableObject {
 
     private let synthesizer = AVSpeechSynthesizer()
     private var lastSpokenStep = -1
+    /// 每步终点缓存（原来每次定位都重新解析 polyline 坐标，导航时很费）
+    private var stepEndCache: [CLLocation] = []
+    private var stepEndCacheRoute: MKRoute?
 
     var steps: [MKRoute.Step] { route?.steps ?? [] }
     var isActive: Bool { destination != nil }
@@ -242,13 +245,16 @@ final class RouteModel: NSObject, ObservableObject {
         }
         // 剩余距离估算：到当前步骤终点 + 后面所有步骤
         if steps.indices.contains(currentStepIndex) {
-            var remain = loc.distance(from: endLocation(of: steps[currentStepIndex]))
+            let stepEndDist = loc.distance(from: endLocation(ofStep: currentStepIndex))
+            var remain = stepEndDist
             for i in (currentStepIndex + 1)..<steps.count {
                 remain += steps[i].distance
             }
-            remainingDistance = remain
+            // 变化 ≥10 米才发布，避免导航时界面跟着定位每秒重绘
+            if abs(remain - remainingDistance) >= 10 {
+                remainingDistance = remain
+            }
 
-            let stepEndDist = loc.distance(from: endLocation(of: steps[currentStepIndex]))
             if stepEndDist < 40, currentStepIndex < steps.count - 1 {
                 currentStepIndex += 1
                 if currentStepIndex != lastSpokenStep {
@@ -266,17 +272,27 @@ final class RouteModel: NSObject, ObservableObject {
         return 0
     }
 
-    private func endLocation(of step: MKRoute.Step) -> CLLocation {
-        let polyline = step.polyline
-        guard polyline.pointCount > 0 else {
+    private func endLocation(ofStep index: Int) -> CLLocation {
+        if stepEndCacheRoute !== route {
+            stepEndCacheRoute = route
+            stepEndCache = steps.map { step in
+                let polyline = step.polyline
+                guard polyline.pointCount > 0 else {
+                    return CLLocation(latitude: destination?.latitude ?? 0,
+                                      longitude: destination?.longitude ?? 0)
+                }
+                var coords = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid,
+                                                      count: polyline.pointCount)
+                polyline.getCoordinates(&coords, range: NSRange(location: 0, length: polyline.pointCount))
+                let last = coords[coords.count - 1]
+                return CLLocation(latitude: last.latitude, longitude: last.longitude)
+            }
+        }
+        guard stepEndCache.indices.contains(index) else {
             return CLLocation(latitude: destination?.latitude ?? 0,
                               longitude: destination?.longitude ?? 0)
         }
-        var coords = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid,
-                                              count: polyline.pointCount)
-        polyline.getCoordinates(&coords, range: NSRange(location: 0, length: polyline.pointCount))
-        let last = coords[coords.count - 1]
-        return CLLocation(latitude: last.latitude, longitude: last.longitude)
+        return stepEndCache[index]
     }
 
     // MARK: 语音

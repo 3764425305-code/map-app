@@ -200,13 +200,13 @@ struct LinkWatermarkView: View {
                 }
             }
             .padding(18)
-            .background(.ultraThinMaterial)
+            .background(Color(.systemBackground).opacity(0.94))
             .clipShape(RoundedRectangle(cornerRadius: 26))
             .overlay(
                 RoundedRectangle(cornerRadius: 26)
                     .stroke(Color.white.opacity(0.55), lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.12), radius: 22, y: 10)
+            .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
 
             // 解析按钮（薄荷绿到蓝渐变）
             Button {

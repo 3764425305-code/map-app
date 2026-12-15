@@ -37,17 +37,25 @@ struct DailyWeather: Identifiable, Equatable {
     var maxTemp: Double
     var minTemp: Double
     var dayLabel: String {
+        guard let d = Self.parseFormatter.date(from: date) else { return date }
+        if Calendar.current.isDateInToday(d) { return "今天" }
+        if Calendar.current.isDateInTomorrow(d) { return "明天" }
+        return Self.labelFormatter.string(from: d)
+    }
+
+    // 静态复用：DateFormatter 创建很贵，列表里每行都建会卡
+    private static let parseFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.locale = Locale(identifier: "zh_CN")
-        guard let d = formatter.date(from: date) else { return date }
-        if Calendar.current.isDateInToday(d) { return "今天" }
-        if Calendar.current.isDateInTomorrow(d) { return "明天" }
-        let out = DateFormatter()
-        out.locale = Locale(identifier: "zh_CN")
-        out.dateFormat = "E M/d"
-        return out.string(from: d)
-    }
+        return formatter
+    }()
+    private static let labelFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "E M/d"
+        return formatter
+    }()
 }
 
 /// WMO 天气代码 -> 中文 + SF Symbol

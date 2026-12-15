@@ -191,7 +191,7 @@ struct DevicesView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 header
                 searchRow
                 filterRow
@@ -468,7 +468,7 @@ struct DevicesView: View {
                     .background(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: Capsule())
-                    .shadow(color: mint.opacity(0.4), radius: 14, x: 0, y: 7)
+                    .shadow(color: mint.opacity(0.4), radius: 7, x: 0, y: 3)
             }
             .buttonStyle(PressStyle())
         }
@@ -570,7 +570,7 @@ struct DeviceFormView: View {
                         .background(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
                                                    startPoint: .topLeading, endPoint: .bottomTrailing),
                                     in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .shadow(color: KikoTheme.mint.opacity(0.4), radius: 14, x: 0, y: 7)
+                        .shadow(color: KikoTheme.mint.opacity(0.4), radius: 7, x: 0, y: 3)
                 }
                 .buttonStyle(PressStyle())
             }
@@ -649,7 +649,7 @@ struct PlayerView: View {
                 VideoPlayer(player: player)
                     .frame(height: 300)
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.2), radius: 20, x: 0, y: 10)
+                    .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 5)
                 if failed {
                     Text("画面没出来：检查摄像头在不在线、地址对不对、手机和摄像头是不是同一个网络。")
                         .font(.system(size: 14)).foregroundColor(.secondary)
