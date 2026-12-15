@@ -291,146 +291,344 @@ struct LinkWatermarkView: View {
     @State private var downloadedURL: URL?
     @State private var player: AVPlayer?
     @State private var images: [UIImage] = []
+    @FocusState private var inputFocused: Bool
+
+    private var hasResult: Bool { downloadedURL != nil || !images.isEmpty }
+    private var linkDetected: Bool {
+        LinkWatermark.extractURL(from: inputText) != nil
+    }
 
     var body: some View {
-        VStack(spacing: 16) {
-            // 输入卡片
-            VStack(alignment: .leading, spacing: 12) {
-                Text("粘贴视频分享链接")
-                    .font(.headline)
-                TextField("把分享文案或链接粘贴到这里", text: $inputText, axis: .vertical)
-                    .lineLimit(3...5)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(12)
-                    .background(Color.primary.opacity(0.06))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                HStack(spacing: 12) {
-                    Button {
-                        if let pasted = UIPasteboard.general.string {
-                            inputText = pasted
-                        }
-                    } label: {
-                        Label("粘贴", systemImage: "doc.on.clipboard")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        inputText = ""
-                        resetResult()
-                        status = nil
-                    } label: {
-                        Label("清空", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-            .padding(18)
-            .background(Color(.systemBackground).opacity(0.94))
-            .clipShape(RoundedRectangle(cornerRadius: 26))
-            .overlay(
-                RoundedRectangle(cornerRadius: 26)
-                    .stroke(Color.white.opacity(0.55), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
-
-            // 解析按钮（主题渐变）
-            Button {
-                Task { await run() }
-            } label: {
-                if isWorking {
-                    HStack(spacing: 8) {
-                        ProgressView().tint(.white)
-                        Text(progressText)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                } else {
-                    Text("解析无水印视频")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 54)
-                }
-            }
-            .foregroundStyle(.white)
-            .background(KikoTheme.primaryGradient)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .disabled(isWorking || inputText.isEmpty)
-            .opacity(inputText.isEmpty ? 0.5 : 1)
+        VStack(spacing: 18) {
+            inputCard
+            parseButton
 
             if isWorking, let progress {
-                ProgressView(value: progress)
-                    .tint(KikoTheme.mint)
+                downloadProgress(progress)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            // 本地文件预览（下载完才播，不黑屏）
-            if let player {
-                VideoPlayer(player: player)
-                    .frame(height: 380)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
-            }
+            previewArea
 
-            if let first = images.first {
-                VStack(spacing: 8) {
-                    Image(uiImage: first)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxHeight: 380)
-                        .clipShape(RoundedRectangle(cornerRadius: 20))
-                    Text("图文作品，共 \(images.count) 张图片")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if downloadedURL != nil || !images.isEmpty {
-                Button {
-                    Task { await save() }
-                } label: {
-                    if isSaving {
-                        HStack(spacing: 8) {
-                            ProgressView().tint(.white)
-                            Text("保存中…")
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                    } else {
-                        Label(images.isEmpty ? "保存到相册" : "保存 \(images.count) 张图片到相册",
-                              systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isSaving)
+            if hasResult {
+                saveButton
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
             if failed && !isWorking {
-                Button {
-                    Task { await run() }
-                } label: {
-                    Label("重试", systemImage: "arrow.clockwise")
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                }
-                .buttonStyle(.bordered)
+                retryButton
             }
 
             if let status {
-                Text(status)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                statusBanner(status)
             }
 
-            Text("支持抖音、快手、小红书等分享链接，图文作品保存图片。仅处理你自己或已获授权的内容。")
+            footerHint
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: hasResult)
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: isWorking)
+    }
+
+    // MARK: 输入卡
+
+    private var inputCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "link")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(KikoTheme.primaryGradient, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("粘贴分享链接")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(KikoTheme.ink)
+                    Text("整段分享文案粘进来就行")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if linkDetected {
+                    Label("已识别链接", systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KikoTheme.mint)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(KikoTheme.mint.opacity(0.14), in: Capsule())
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+
+            TextField("把分享文案或链接粘贴到这里", text: $inputText, axis: .vertical)
+                .lineLimit(3...5)
+                .font(.system(size: 15))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($inputFocused)
+                .padding(14)
+                .background(Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(inputFocused ? KikoTheme.mint.opacity(0.7)
+                                             : Color.primary.opacity(0.06),
+                                lineWidth: inputFocused ? 1.5 : 1)
+                )
+                .animation(.easeInOut(duration: 0.2), value: inputFocused)
+
+            HStack(spacing: 10) {
+                capsuleButton(title: "粘贴", icon: "doc.on.clipboard",
+                              tinted: true) {
+                    haptic()
+                    if let pasted = UIPasteboard.general.string {
+                        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
+                            inputText = pasted
+                        }
+                    }
+                }
+                capsuleButton(title: "清空", icon: "trash",
+                              tinted: false) {
+                    haptic()
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
+                        inputText = ""
+                        resetResult()
+                        status = nil
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .glassCard(radius: 26)
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: linkDetected)
+    }
+
+    private func capsuleButton(title: String, icon: String, tinted: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(tinted ? KikoTheme.mint : Color.secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 42)
+                .background(tinted ? KikoTheme.mint.opacity(0.14)
+                                   : Color.primary.opacity(0.06),
+                            in: Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    // MARK: 解析按钮 + 下载进度
+
+    private var parseButton: some View {
+        Button {
+            haptic(.medium)
+            inputFocused = false
+            Task { await run() }
+        } label: {
+            HStack(spacing: 8) {
+                if isWorking {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 17, weight: .bold))
+                }
+                Text(isWorking ? progressText : "解析无水印视频")
+                    .font(.system(size: 17, weight: .bold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .background(KikoTheme.primaryGradient,
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: KikoTheme.mint.opacity(0.38), radius: 12, y: 6)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(isWorking || inputText.isEmpty)
+        .opacity(inputText.isEmpty && !isWorking ? 0.45 : 1)
+    }
+
+    private func downloadProgress(_ value: Double) -> some View {
+        VStack(spacing: 8) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.08))
+                    Capsule()
+                        .fill(KikoTheme.primaryGradient)
+                        .frame(width: max(10, geo.size.width * value))
+                        .animation(.easeInOut(duration: 0.25), value: value)
+                }
+            }
+            .frame(height: 10)
+            HStack {
+                Label("正在下载", systemImage: "arrow.down.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int(value * 100))%")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(KikoTheme.mint)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    // MARK: 预览区
+
+    @ViewBuilder
+    private var previewArea: some View {
+        if let player {
+            VideoPlayer(player: player)
+                .frame(height: 380)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(alignment: .topLeading) { previewBadge("视频", icon: "play.fill") }
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+        } else if let first = images.first {
+            VStack(spacing: 10) {
+                Image(uiImage: first)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 380)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        previewBadge("图文 · \(images.count) 张", icon: "photo.fill")
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+                if images.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                        }
+                        .padding(.horizontal, 2)
+                    }
+                }
+            }
+        } else if !isWorking {
+            // 空状态占位
+            VStack(spacing: 10) {
+                Image(systemName: "play.rectangle.on.rectangle")
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(KikoTheme.mint.opacity(0.55))
+                Text("解析后在这里预览")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("视频和图文作品都可以")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 190)
+            .background(Color(.systemBackground).opacity(0.55),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(KikoTheme.mint.opacity(0.35),
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [7, 6]))
+            )
+        }
+    }
+
+    private func previewBadge(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.caption.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.45), in: Capsule())
+            .padding(12)
+    }
+
+    // MARK: 保存 / 重试 / 状态
+
+    private var saveButton: some View {
+        Button {
+            haptic(.medium)
+            Task { await save() }
+        } label: {
+            HStack(spacing: 8) {
+                if isSaving {
+                    ProgressView().tint(.white)
+                    Text("保存中…")
+                        .font(.system(size: 16, weight: .bold))
+                } else {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.system(size: 16, weight: .bold))
+                    Text(images.isEmpty ? "保存到相册"
+                                        : "保存 \(images.count) 张图片到相册")
+                        .font(.system(size: 16, weight: .bold))
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(KikoTheme.primaryGradient,
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: KikoTheme.mint.opacity(0.35), radius: 10, y: 5)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(isSaving)
+    }
+
+    private var retryButton: some View {
+        Button {
+            haptic()
+            Task { await run() }
+        } label: {
+            Label("重试", systemImage: "arrow.clockwise")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(KikoTheme.mint)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(KikoTheme.mint.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(KikoTheme.mint.opacity(0.4), lineWidth: 1))
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private func statusBanner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: failed ? "exclamationmark.triangle.fill"
+                                     : "checkmark.circle.fill")
+                .foregroundStyle(failed ? Color.orange : KikoTheme.mint)
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background((failed ? Color.orange : KikoTheme.mint).opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var footerHint: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                ForEach(["抖音", "快手", "小红书"], id: \.self) { name in
+                    Text(name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color(.systemBackground).opacity(0.7), in: Capsule())
+                        .overlay(Capsule().stroke(Color.primary.opacity(0.06), lineWidth: 1))
+                }
+            }
+            Text("支持以上平台分享链接，图文作品保存图片。\n仅处理你自己或已获授权的内容。")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
+                .lineSpacing(3)
         }
+        .padding(.top, 2)
     }
 
     private var progressText: String {

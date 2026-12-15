@@ -187,16 +187,14 @@ struct WatermarkRemoverView: View {
     @State private var isProcessing = false
     @State private var progress: Double = 0
     @State private var message: String?
+    @Namespace private var tabNamespace
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
-                    Picker("", selection: $tab) {
-                        Text("链接去水印").tag(0)
-                        Text("本地视频").tag(1)
-                    }
-                    .pickerStyle(.segmented)
+                VStack(spacing: 18) {
+                    headerBanner
+                    capsuleTabs
 
                     if tab == 0 {
                         LinkWatermarkView()
@@ -204,22 +202,96 @@ struct WatermarkRemoverView: View {
                         localContent
                     }
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
             .background(LinearGradient(
                 colors: [Color(red: 0.93, green: 0.98, blue: 0.96), Color(red: 0.95, green: 0.97, blue: 0.99)],
                 startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-            .navigationTitle("视频去水印")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .onChange(of: pickerItem) { item in
                 Task { await load(item) }
             }
         }
+    }
+
+    // MARK: 顶部渐变标题区
+
+    private var headerBanner: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 54, height: 54)
+                .background(Color.white.opacity(0.22), in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("视频去水印")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("粘贴链接，一键去水印保存")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+
+            Spacer()
+
+            Button {
+                haptic()
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.22), in: Circle())
+            }
+            .buttonStyle(PressStyle())
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 22)
+        .background(KikoTheme.primaryGradient,
+                    in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: KikoTheme.mint.opacity(0.35), radius: 14, y: 7)
+    }
+
+    // MARK: 胶囊滑动分段
+
+    private var capsuleTabs: some View {
+        HStack(spacing: 4) {
+            tabButton(title: "链接去水印", icon: "link", value: 0)
+            tabButton(title: "本地视频", icon: "film", value: 1)
+        }
+        .padding(4)
+        .background(Color(.systemBackground).opacity(0.75), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 1))
+        .shadow(color: .black.opacity(0.07), radius: 8, y: 3)
+    }
+
+    private func tabButton(title: String, icon: String, value: Int) -> some View {
+        Button {
+            haptic()
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                tab = value
+            }
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(tab == value ? .white : Color.secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 42)
+                .background {
+                    if tab == value {
+                        Capsule()
+                            .fill(KikoTheme.primaryGradient)
+                            .matchedGeometryEffect(id: "watermarkTab", in: tabNamespace)
+                            .shadow(color: KikoTheme.mint.opacity(0.35), radius: 7, y: 3)
+                    }
+                }
+        }
+        .buttonStyle(PressStyle())
     }
 
     private var localContent: some View {
