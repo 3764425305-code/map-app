@@ -1,0 +1,425 @@
+import SwiftUI
+import PhotosUI
+
+// 原创设计：深海墨绿 + 薄荷光晕，渐变头图、风格色卡、独立收藏卡
+struct ProfileView: View {
+    @EnvironmentObject var store: AppStore
+    var onJump: (PlaceItem) -> Void
+    @State private var showEditName = false
+    @State private var nameDraft = ""
+    @State private var photoItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
+    @State private var deleteTarget: PlaceItem?
+    @State private var showChangelog = false
+    @State private var showClearHistory = false
+
+    private let ink = Color(red: 0.07, green: 0.13, blue: 0.16)
+    private let mint = Color(red: 0.05, green: 0.78, blue: 0.62)
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                heroCard
+                styleSection
+                favoritesSection
+                preferenceSection
+                aboutSection
+                Spacer(minLength: 110)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+        }
+        .background(
+            LinearGradient(colors: [Color(red: 0.9, green: 0.97, blue: 0.94), Color(red: 0.94, green: 0.96, blue: 0.99)],
+                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+        )
+        .alert("修改昵称", isPresented: $showEditName) {
+            TextField("昵称", text: $nameDraft)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                let name = nameDraft.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { store.nickname = name; haptic() }
+            }
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    let resized = resize(image, maxSide: 512)
+                    if let jpeg = resized.jpegData(compressionQuality: 0.85) {
+                        await MainActor.run { store.avatarData = jpeg; haptic() }
+                    }
+                }
+            }
+        }
+        .alert("删除这个收藏？", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
+            Button("取消", role: .cancel) { deleteTarget = nil }
+            Button("确认删除", role: .destructive) {
+                if let target = deleteTarget { store.removeFavorite(target); haptic(.medium) }
+                deleteTarget = nil
+            }
+        } message: {
+            Text(deleteTarget.map { "「\($0.name)」删掉后不能恢复" } ?? "")
+        }
+        .alert("清除搜索记录？", isPresented: $showClearHistory) {
+            Button("取消", role: .cancel) {}
+            Button("确认清除", role: .destructive) { store.clearHistory(); haptic(.medium) }
+        } message: {
+            Text("共 \(store.searchHistory.count) 条，清除后不能恢复")
+        }
+        .sheet(isPresented: $showChangelog) { ChangelogView() }
+    }
+
+    private func resize(_ image: UIImage, maxSide: CGFloat) -> UIImage {
+        let size = image.size
+        let scale = min(1, maxSide / max(size.width, size.height))
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        return UIGraphicsImageRenderer(size: newSize).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: newSize))
+        }
+    }
+
+    // 渐变头图：头像昵称 + 编辑入口 + 数据条
+    private var heroCard: some View {
+        ZStack(alignment: .topTrailing) {
+            LinearGradient(colors: [Color(red: 0.04, green: 0.32, blue: 0.34), Color(red: 0.05, green: 0.55, blue: 0.62), Color(red: 0.1, green: 0.72, blue: 0.6)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Circle().fill(Color.white.opacity(0.14)).frame(width: 190, height: 190)
+                .offset(x: 70, y: -90)
+            Circle().stroke(Color.white.opacity(0.25), lineWidth: 1.5).frame(width: 260, height: 260)
+                .offset(x: 110, y: -120)
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 16) {
+                    Button { haptic(); showPhotoPicker = true } label: { avatarView }
+                        .buttonStyle(PressStyle())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(store.nickname).font(.system(size: 28, weight: .bold)).foregroundColor(.white)
+                        Text("数据只存在这台设备").font(.system(size: 14)).foregroundColor(.white.opacity(0.75))
+                    }
+                    Spacer()
+                    Button {
+                        haptic(); nameDraft = store.nickname; showEditName = true
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 16, weight: .bold)).foregroundColor(.white)
+                            .frame(width: 42, height: 42)
+                            .background(Color.white.opacity(0.2), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                HStack(spacing: 0) {
+                    heroStat(value: "\(store.favorites.count)", label: "收藏地点")
+                    dividerLine
+                    heroStat(value: "\(store.searchCount)", label: "搜索次数")
+                    dividerLine
+                    heroStat(value: "\(store.useDays)", label: "陪伴天数")
+                }
+                .padding(.vertical, 14)
+                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            }
+            .padding(22)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .shadow(color: Color(red: 0.04, green: 0.45, blue: 0.5).opacity(0.35), radius: 26, x: 0, y: 14)
+    }
+
+    private var dividerLine: some View {
+        Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 34)
+    }
+
+    private func heroStat(value: String, label: String) -> some View {
+        VStack(spacing: 3) {
+            Text(value).font(.system(size: 25, weight: .bold)).foregroundColor(.white)
+            Text(label).font(.system(size: 13)).foregroundColor(.white.opacity(0.75))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var avatarView: some View {
+        Group {
+            if let data = store.avatarData, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.62, green: 0.98, blue: 0.85), Color(red: 0.3, green: 0.85, blue: 0.95)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Text(String(store.nickname.prefix(1)))
+                        .font(.system(size: 34, weight: .bold)).foregroundColor(ink)
+                }
+            }
+        }
+        .frame(width: 78, height: 78)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 2.5))
+        .shadow(color: Color.black.opacity(0.2), radius: 12, x: 0, y: 6)
+    }
+
+    private func sectionTitle(_ text: String, icon: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 15, weight: .bold)).foregroundColor(mint)
+            Text(text).font(.system(size: 19, weight: .bold)).foregroundColor(ink)
+        }
+    }
+
+    // 风格色卡：三张迷你地图预览
+    private var styleSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("地图风格", icon: "paintpalette.fill")
+            HStack(spacing: 12) {
+                ForEach(MapStyle.allCases, id: \.rawValue) { style in
+                    Button {
+                        haptic()
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { store.style = style }
+                    } label: { styleSwatch(style) }
+                    .buttonStyle(PressStyle())
+                }
+            }
+        }
+    }
+
+    private func styleSwatch(_ style: MapStyle) -> some View {
+        let selected = store.style == style
+        let colors: [Color]
+        switch style {
+        case .fresh: colors = [Color(red: 0.75, green: 0.93, blue: 0.8), Color(red: 0.6, green: 0.85, blue: 0.95)]
+        case .minimal: colors = [Color(red: 0.93, green: 0.93, blue: 0.92), Color(red: 0.85, green: 0.86, blue: 0.85)]
+        case .night: colors = [Color(red: 0.08, green: 0.12, blue: 0.28), Color(red: 0.14, green: 0.2, blue: 0.42)]
+        }
+        return VStack(spacing: 9) {
+            ZStack {
+                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                // 道路线条
+                Path { path in
+                    path.move(to: CGPoint(x: -10, y: 58))
+                    path.addCurve(to: CGPoint(x: 120, y: 18), control1: CGPoint(x: 35, y: 30), control2: CGPoint(x: 70, y: 66))
+                }
+                .stroke(style == .night ? Color.white.opacity(0.55) : Color.white.opacity(0.9), lineWidth: 7)
+                Path { path in
+                    path.move(to: CGPoint(x: 18, y: 84))
+                    path.addLine(to: CGPoint(x: 58, y: -6))
+                }
+                .stroke(style == .night ? Color.yellow.opacity(0.7) : Color.orange.opacity(0.75), lineWidth: 5)
+                Image(systemName: "mappin.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundColor(style == .night ? .yellow : .red)
+                    .offset(x: 14, y: -6)
+                if selected {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 22)).foregroundColor(mint)
+                                .background(Circle().fill(Color.white).frame(width: 18, height: 18))
+                        }
+                        Spacer()
+                    }
+                    .padding(7)
+                }
+            }
+            .frame(height: 82)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(selected ? mint : Color.black.opacity(0.06), lineWidth: selected ? 2.5 : 1))
+            Text(style.rawValue)
+                .font(.system(size: 16, weight: selected ? .bold : .medium))
+                .foregroundColor(selected ? ink : .secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var favoritesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("我的收藏", icon: "star.fill")
+            if store.favorites.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "mappin.slash").font(.system(size: 30)).foregroundColor(.secondary.opacity(0.6))
+                    Text("还没有收藏").font(.system(size: 16, weight: .semibold))
+                    Text("搜索地点后点 ☆，或长按地图收藏这里")
+                        .font(.system(size: 14)).foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 26)
+                .glassCard(radius: 26)
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(store.favorites) { place in
+                        HStack(spacing: 13) {
+                            Button { haptic(); onJump(place) } label: {
+                                HStack(spacing: 13) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                            .fill(LinearGradient(colors: [Color.orange, Color.red.opacity(0.85)],
+                                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                                            .frame(width: 48, height: 48)
+                                        Image(systemName: "star.fill").foregroundColor(.white).font(.system(size: 20))
+                                    }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(place.name).font(.system(size: 17, weight: .semibold)).foregroundColor(ink).lineLimit(1)
+                                        if !place.address.isEmpty {
+                                            Text(place.address).font(.system(size: 13)).foregroundColor(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right").font(.system(size: 14, weight: .bold)).foregroundColor(.secondary.opacity(0.7))
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            Button { haptic(); deleteTarget = place } label: {
+                                Image(systemName: "trash").foregroundColor(.red.opacity(0.8))
+                                    .frame(width: 36, height: 44)
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                        .padding(.horizontal, 15).padding(.vertical, 13)
+                        .glassCard(radius: 24)
+                    }
+                }
+            }
+        }
+    }
+
+    private var preferenceSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("偏好", icon: "slider.horizontal.3")
+            VStack(spacing: 0) {
+                toggleRow(icon: "mappin.circle.fill", color: .red, title: "显示收藏标注", isOn: $store.showAnnotations)
+                Divider().padding(.leading, 66)
+                toggleRow(icon: "clock.fill", color: .purple, title: "保存搜索记录", isOn: $store.saveHistory)
+                Divider().padding(.leading, 66)
+                toggleRow(icon: "car.fill", color: .green, title: "显示实时路况", isOn: $store.showTraffic)
+                Divider().padding(.leading, 66)
+                Button { haptic(); showClearHistory = true } label: {
+                    HStack(spacing: 13) {
+                        rowIcon("trash.fill", .gray)
+                        Text("清除搜索记录").font(.system(size: 16)).foregroundColor(ink)
+                        Spacer()
+                        Text("\(store.searchHistory.count) 条").font(.system(size: 15)).foregroundColor(.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary.opacity(0.6))
+                    }
+                    .padding(.horizontal, 15).padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+            }
+            .glassCard(radius: 26)
+        }
+    }
+
+    private func rowIcon(_ icon: String, _ color: Color) -> some View {
+        Image(systemName: icon)
+            .font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+            .frame(width: 38, height: 38)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func toggleRow(icon: String, color: Color, title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 13) {
+            rowIcon(icon, color)
+            Text(title).font(.system(size: 16)).foregroundColor(ink)
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(mint)
+                .onChange(of: isOn.wrappedValue) { _ in haptic() }
+        }
+        .padding(.horizontal, 15).padding(.vertical, 11)
+    }
+
+    private var aboutSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("关于", icon: "info.circle.fill")
+            Button { haptic(); showChangelog = true } label: {
+                HStack(spacing: 13) {
+                    rowIcon("list.bullet.rectangle.fill", .indigo)
+                    Text("版本日志").font(.system(size: 16)).foregroundColor(ink)
+                    Spacer()
+                    Text("1.2").font(.system(size: 15)).foregroundColor(.secondary)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary.opacity(0.6))
+                }
+                .padding(.horizontal, 15).padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .glassCard(radius: 26)
+        }
+    }
+}
+
+struct ChangelogView: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("版本日志").font(.system(size: 30, weight: .bold))
+            Text("Kiko地图的更新记录").font(.system(size: 15)).foregroundColor(.secondary)
+                .padding(.top, 4).padding(.bottom, 22)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    versionBlock(version: "1.2", date: "视频页", items: [
+                        "底部导航加「视频」：地图 / 设备 / 视频 / 我的",
+                        "从相册或文件选视频，复制一份存进 App 本机",
+                        "视频列表显示封面、时长和大小，点开全屏播放",
+                        "删除视频二次确认，只删 App 里保存的这份",
+                    ])
+                    versionBlock(version: "1.1", date: "设备页", items: [
+                        "底部导航加「设备」：地图 / 设备 / 我的",
+                        "设备页真天气：按定位城市显示温度和天气",
+                        "添加摄像头：填名称和视频流地址，存本机",
+                        "在线检测是真的：连得上流地址才显示在线",
+                        "HLS 和 HTTP 流点开直接播放，RTSP 会明确提示播不了",
+                        "搜索设备、全部/在线/离线筛选、删除二次确认",
+                    ])
+                    versionBlock(version: "1.0", date: "首个版本", items: [
+                        "真地图：定位到当前位置，底部胶囊导航切换地图和我的",
+                        "搜索地点：当前城市优先、按距离排序，联想自动过滤跨城结果",
+                        "收藏地点：地点卡片点 ☆ 收藏，长按地图也能收藏这里",
+                        "地图风格三款：清爽、极简、夜间，切换立即生效",
+                        "我的页：昵称头像可改，收藏、搜索、使用天数都是真实统计",
+                        "数据只存本机，退出再打开还在",
+                    ])
+                }
+            }
+
+            Button {
+                haptic(.medium)
+                dismiss()
+            } label: {
+                Text("知道了")
+                    .font(.system(size: 18, weight: .bold)).foregroundColor(.white)
+                    .frame(maxWidth: .infinity).frame(height: 58)
+                    .background(LinearGradient(colors: [Color(red: 0.1, green: 0.55, blue: 1), Color(red: 0.04, green: 0.42, blue: 0.95)],
+                                               startPoint: .top, endPoint: .bottom),
+                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: Color.blue.opacity(0.35), radius: 16, x: 0, y: 8)
+            }
+            .buttonStyle(PressStyle())
+            .padding(.top, 18)
+        }
+        .padding(24)
+        .background(Color(red: 0.97, green: 0.97, blue: 0.98).ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func versionBlock(version: String, date: String, items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Circle().fill(Color.secondary.opacity(0.5)).frame(width: 9, height: 9)
+                Text(version).font(.system(size: 24, weight: .bold))
+                Spacer()
+                Text(date).font(.system(size: 15)).foregroundColor(.secondary)
+            }
+            ForEach(items, id: \.self) { item in
+                HStack(alignment: .top, spacing: 8) {
+                    Text("·").foregroundColor(.secondary)
+                    Text(item).font(.system(size: 16)).foregroundColor(.primary.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, 17)
+            }
+        }
+    }
+}
