@@ -62,6 +62,7 @@ struct ContentView: View {
     @State private var shareText: String?
     @State private var showShare = false
     @State private var displayTrack: TrackRecord?
+    @State private var showTools = false // 功能按钮默认收起成顶部悬浮按钮
     @FocusState private var searchFocused: Bool
     @Namespace private var navNamespace
 
@@ -329,52 +330,6 @@ struct ContentView: View {
                         }
                     }
                     Spacer().allowsHitTesting(false)
-                    // 右侧只留常用功能贴边，测距/家人/分享收进「更多」，不挡地图中心
-                    VStack(spacing: 6) {
-                        sideButton(icon: "star.fill", color: .orange, label: "收藏") {
-                            showFavorites = true
-                        }
-                        sideButton(icon: recorder.recording ? "stop.circle.fill" : "record.circle",
-                                   color: recorder.recording ? .red : KikoTheme.teal,
-                                   label: "轨迹") {
-                            showTracks = true
-                        }
-                        sideButton(icon: "arrow.down.circle.fill", color: KikoTheme.blue, label: "离线") {
-                            showOffline = true
-                        }
-                        sideButton(icon: "p.circle.fill",
-                                   color: store.parkingRecord == nil ? KikoTheme.teal : .blue,
-                                   label: "停车") {
-                            showParking = true
-                        }
-                        Menu {
-                            Button {
-                                toggleMeasuring()
-                            } label: {
-                                Label(measuring ? "退出测距" : "测距", systemImage: "ruler")
-                            }
-                            Button {
-                                showFamily = true
-                            } label: {
-                                Label("家人位置", systemImage: "person.2")
-                            }
-                            Button {
-                                shareCurrentLocation()
-                            } label: {
-                                Label("分享位置", systemImage: "square.and.arrow.up")
-                            }
-                        } label: {
-                            VStack(spacing: 1) {
-                                Image(systemName: "ellipsis.circle.fill")
-                                    .font(.system(size: 17, weight: .semibold))
-                                Text("更多").font(.system(size: 9, weight: .semibold))
-                            }
-                            .foregroundColor(measuring ? .red : KikoTheme.teal)
-                            .frame(width: 44, height: 42)
-                            .glassCard(radius: 15)
-                        }
-                        .buttonStyle(PressStyle())
-                    }
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 8)
@@ -382,6 +337,12 @@ struct ContentView: View {
             }
             .padding(.top, 142)
             .padding(.bottom, 104)
+
+            // 功能按钮收进顶部空白处的一个悬浮按钮，默认收起不挡地图
+            toolsCluster
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(.top, 104)
+                .padding(.trailing, 12)
 
             // 轨迹记录中 / 查看轨迹提示条
             if recorder.recording || displayTrack != nil {
@@ -608,19 +569,91 @@ struct ContentView: View {
         showShare = true
     }
 
-    private func sideButton(icon: String, color: Color, label: String,
+    // 顶部悬浮「功能」按钮：默认收起，点开向下展开一列小按钮，再点收起。
+    // 容器只占按钮实际大小，不撑屏、不拦截地图手势。
+    private var toolsCluster: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            Button {
+                haptic()
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) {
+                    showTools.toggle()
+                }
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    VStack(spacing: 0) {
+                        Image(systemName: showTools ? "xmark" : "square.grid.2x2.fill")
+                            .font(.system(size: 18, weight: .bold))
+                        Text("功能").font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .frame(width: 50, height: 50)
+                    .background(KikoTheme.primaryGradient, in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 1))
+                    .shadow(color: KikoTheme.teal.opacity(0.45), radius: 14, x: 0, y: 7)
+                    // 测距进行中：收起状态也给红点提示
+                    if measuring {
+                        Circle().fill(Color.red)
+                            .frame(width: 12, height: 12)
+                            .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                            .offset(x: 1, y: -1)
+                    }
+                }
+            }
+            .buttonStyle(PressStyle())
+
+            if showTools {
+                VStack(alignment: .trailing, spacing: 6) {
+                    toolButton(icon: "star.fill", color: .orange, label: "收藏") {
+                        showFavorites = true
+                    }
+                    toolButton(icon: recorder.recording ? "stop.circle.fill" : "record.circle",
+                               color: recorder.recording ? .red : KikoTheme.teal,
+                               label: "轨迹") {
+                        showTracks = true
+                    }
+                    toolButton(icon: "arrow.down.circle.fill", color: KikoTheme.blue, label: "离线") {
+                        showOffline = true
+                    }
+                    toolButton(icon: "p.circle.fill",
+                               color: store.parkingRecord == nil ? KikoTheme.teal : .blue,
+                               label: "停车") {
+                        showParking = true
+                    }
+                    toolButton(icon: "ruler", color: measuring ? .red : KikoTheme.teal,
+                               label: measuring ? "退出测距" : "测距") {
+                        toggleMeasuring()
+                    }
+                    toolButton(icon: "person.2.fill", color: KikoTheme.teal, label: "家人") {
+                        showFamily = true
+                    }
+                    toolButton(icon: "square.and.arrow.up", color: KikoTheme.teal, label: "分享") {
+                        shareCurrentLocation()
+                    }
+                }
+                .transition(.scale(scale: 0.6, anchor: .topTrailing)
+                    .combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.78), value: showTools)
+    }
+
+    private func toolButton(icon: String, color: Color, label: String,
                             action: @escaping () -> Void) -> some View {
         Button {
             haptic()
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) {
+                showTools = false
+            }
             action()
         } label: {
-            VStack(spacing: 1) {
-                Image(systemName: icon).font(.system(size: 17, weight: .semibold))
-                Text(label).font(.system(size: 9, weight: .semibold))
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+                Text(label).font(.system(size: 13, weight: .semibold))
             }
             .foregroundColor(color)
-            .frame(width: 44, height: 42)
-            .glassCard(radius: 15)
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .glassCard(radius: 19)
         }
         .buttonStyle(PressStyle())
     }
