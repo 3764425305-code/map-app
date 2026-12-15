@@ -70,6 +70,9 @@ struct ContentView: View {
     @FocusState private var searchFocused: Bool
     @Namespace private var navNamespace
 
+    /// 导航中：界面清屏，只留顶部提示卡 + 地图路线 + 定位钮 + 结束按钮
+    private var navigating: Bool { route.state == .navigating }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             if tab == 0 {
@@ -88,7 +91,10 @@ struct ContentView: View {
                 }, recorder: recorder, onToggleRecording: toggleRecording,
                    onViewTrack: viewTrack)
             }
-            bottomNav
+            if !navigating {
+                bottomNav
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let toast {
                 Text(toast)
                     .font(.system(size: 15, weight: .semibold))
@@ -101,6 +107,7 @@ struct ContentView: View {
             }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: tab)
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: navigating)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: toast)
         .onAppear {
             location.request()
@@ -116,7 +123,15 @@ struct ContentView: View {
                 store.recordRecent(place)
             }
         }
-        .onChange(of: route.state) { _ in updateBackgroundLocation() }
+        .onChange(of: route.state) { _ in
+            updateBackgroundLocation()
+            if navigating {
+                showTools = false
+                showNearbyChips = false
+                showSearch = false
+                showInfoDetail = false
+            }
+        }
         .onChange(of: recorder.recording) { _ in updateBackgroundLocation() }
         .sheet(isPresented: $showFavorites) {
             FavoritesRecentsSheet(onPick: { place in
@@ -243,7 +258,8 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
 
-            // 顶部只留搜索栏 + 图层按钮，城市名并入搜索栏
+            // 顶部只留搜索栏 + 图层按钮，城市名并入搜索栏（导航中整块隐藏）
+            if !navigating {
             VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button {
@@ -325,6 +341,16 @@ struct ContentView: View {
             }
             .padding(.top, 8)
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: showNearbyChips)
+            .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            // 导航中：顶部只留一条紧凑提示卡（下一步 + 剩余，点开看步骤）
+            if navigating {
+                NavigationTopCard(route: route, speedKmh: location.speedKmh)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             // 左下角一个小胶囊：速度 + 天气，点开才看海拔/指南针/天气详情
             if !showSearch, !route.isActive, store.selectedPlace == nil, !measuring, !showNearbyList {
@@ -368,17 +394,20 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(.trailing, 12)
-            .padding(.bottom, 104)
+            .padding(.bottom, navigating ? 84 : 104)
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: abs(mapHeading) > 3)
 
-            // 功能按钮收进顶部空白处的一个悬浮按钮，默认收起不挡地图
-            toolsCluster
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(.top, 64)
-                .padding(.trailing, 12)
+            // 功能按钮收进顶部空白处的一个悬浮按钮，默认收起不挡地图（导航中隐藏）
+            if !navigating {
+                toolsCluster
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.top, 64)
+                    .padding(.trailing, 12)
+                    .transition(.opacity)
+            }
 
             // 轨迹记录中 / 查看轨迹提示条
-            if recorder.recording || displayTrack != nil {
+            if !navigating, recorder.recording || displayTrack != nil {
                 VStack {
                     Spacer().allowsHitTesting(false)
                     HStack(spacing: 8) {
@@ -428,7 +457,7 @@ struct ContentView: View {
             }
 
             // 底部卡片：测距 > 路线 > 商家详情 > 周边列表
-            if measuring, !showSearch {
+            if measuring, !navigating, !showSearch {
                 VStack {
                     Spacer().allowsHitTesting(false)
                     MeasurePanel(points: measurePoints,
@@ -437,6 +466,14 @@ struct ContentView: View {
                                  onExit: { toggleMeasuring() })
                         .padding(.horizontal, 16)
                         .padding(.bottom, 96)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if navigating, !showSearch {
+                VStack {
+                    Spacer().allowsHitTesting(false)
+                    NavigationBottomBar(route: route, onEnd: { route.end() })
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 18)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if route.isActive, !showSearch {
@@ -486,6 +523,7 @@ struct ContentView: View {
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: store.selectedPlace?.id)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showSearch)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: route.isActive)
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: navigating)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: recorder.recording)
     }
 

@@ -343,6 +343,146 @@ struct RoutePanel: View {
     }
 }
 
+
+// MARK: - 导航中紧凑界面（清屏：只留顶部提示卡 + 底部结束条）
+
+/// 剩余时间估算：按剩余距离占全程比例折算
+private func remainingTimeText(route: RouteModel) -> String {
+    guard let r = route.route, r.distance > 0 else { return "" }
+    let ratio = min(max(route.remainingDistance / r.distance, 0), 1)
+    let mins = Int((r.expectedTravelTime * ratio / 60).rounded())
+    if mins < 1 { return "即将到达" }
+    return mins < 60 ? "约 \(mins) 分钟" : "约 \(mins / 60) 小时 \(mins % 60) 分钟"
+}
+
+/// 导航中顶部提示卡：下一步方向 + 剩余公里/时间 + 速度小字，默认紧凑一条，点开看步骤
+struct NavigationTopCard: View {
+    @ObservedObject var route: RouteModel
+    var speedKmh: Double
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                haptic()
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.turn.up.right")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 46, height: 46)
+                        .background(KikoTheme.primaryGradient,
+                                    in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(route.currentInstruction)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(KikoTheme.ink)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text("剩余 \(formatDistance(route.remainingDistance)) · \(remainingTimeText(route: route)) · \(Int(speedKmh.rounded())) km/h")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(KikoTheme.teal)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.secondary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                }
+                .padding(12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+
+            if expanded {
+                Divider().padding(.horizontal, 12)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(route.steps.enumerated()), id: \.offset) { index, step in
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: index == route.steps.count - 1 ? "flag.fill" : "arrow.turn.up.right")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(index == route.currentStepIndex ? .white : KikoTheme.teal)
+                                    .frame(width: 26, height: 26)
+                                    .background(index == route.currentStepIndex
+                                                ? AnyShapeStyle(KikoTheme.primaryGradient)
+                                                : AnyShapeStyle(KikoTheme.mint.opacity(0.16)),
+                                                in: Circle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(step.instructions.isEmpty ? "继续前行" : step.instructions)
+                                        .font(.system(size: 15,
+                                                      weight: index == route.currentStepIndex ? .bold : .regular))
+                                        .foregroundColor(index < route.currentStepIndex
+                                                         ? .secondary : KikoTheme.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if step.distance > 0 {
+                                        Text(formatDistance(step.distance))
+                                            .font(.system(size: 12))
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 7)
+                            if index < route.steps.count - 1 {
+                                Divider().padding(.leading, 36)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                }
+                .frame(maxHeight: 230)
+                .transition(.opacity)
+            }
+        }
+        .glassCard(radius: 24)
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: expanded)
+    }
+}
+
+/// 导航中底部紧凑条：目的地 + 剩余，右边一个小「结束导航」按钮（不再占半屏大红条）
+struct NavigationBottomBar: View {
+    @ObservedObject var route: RouteModel
+    var onEnd: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(route.destination?.name ?? "")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(KikoTheme.ink)
+                    .lineLimit(1)
+                Text("剩余 \(formatDistance(route.remainingDistance)) · \(remainingTimeText(route: route))")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button {
+                haptic(.medium)
+                onEnd()
+            } label: {
+                Text("结束导航")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .frame(height: 42)
+                    .background(Color(red: 0.88, green: 0.19, blue: 0.19),
+                                in: Capsule())
+            }
+            .buttonStyle(PressStyle())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassCard(radius: 24)
+    }
+}
+
 // MARK: - 收藏 / 最近去过
 
 struct FavoritesRecentsSheet: View {
