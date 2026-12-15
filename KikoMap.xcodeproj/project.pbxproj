@@ -15,6 +15,11 @@
 		A10000000000000000000007 /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000009 /* Devices.swift */; };
 		A10000000000000000000008 /* Videos.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000010 /* Videos.swift */; };
 		A10000000000000000000009 /* WatermarkRemover.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000011 /* WatermarkRemover.swift */; };
+		A10000000000000000000010 /* LinkWatermark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* LinkWatermark.swift */; };
+		A10000000000000000000011 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000013 /* Navigation.swift */; };
+		A10000000000000000000012 /* OfflineMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000014 /* OfflineMap.swift */; };
+		A10000000000000000000013 /* TrackRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000015 /* TrackRecorder.swift */; };
+		A10000000000000000000014 /* MapPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000016 /* MapPanels.swift */; };
 		A10000000000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000005 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -29,6 +34,11 @@
 		B10000000000000000000009 /* Devices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Devices.swift; sourceTree = "<group>"; };
 		B10000000000000000000010 /* Videos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Videos.swift; sourceTree = "<group>"; };
 		B10000000000000000000011 /* WatermarkRemover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatermarkRemover.swift; sourceTree = "<group>"; };
+		B10000000000000000000012 /* LinkWatermark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkWatermark.swift; sourceTree = "<group>"; };
+		B10000000000000000000013 /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
+		B10000000000000000000014 /* OfflineMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineMap.swift; sourceTree = "<group>"; };
+		B10000000000000000000015 /* TrackRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackRecorder.swift; sourceTree = "<group>"; };
+		B10000000000000000000016 /* MapPanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapPanels.swift; sourceTree = "<group>"; };
 		B10000000000000000000007 /* KikoMap.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KikoMap.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -62,6 +72,11 @@
 				B10000000000000000000009 /* Devices.swift */,
 				B10000000000000000000010 /* Videos.swift */,
 				B10000000000000000000011 /* WatermarkRemover.swift */,
+				B10000000000000000000012 /* LinkWatermark.swift */,
+				B10000000000000000000013 /* Navigation.swift */,
+				B10000000000000000000014 /* OfflineMap.swift */,
+				B10000000000000000000015 /* TrackRecorder.swift */,
+				B10000000000000000000016 /* MapPanels.swift */,
 				B10000000000000000000005 /* Assets.xcassets */,
 				B10000000000000000000006 /* Info.plist */,
 			);
@@ -71,7 +86,12 @@
 		D10000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				B10000000000000000000007 /* KikoMap.app */,
+				B10000000000000000000012 /* LinkWatermark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkWatermark.swift; sourceTree = "<group>"; };
+		B10000000000000000000013 /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
+		B10000000000000000000014 /* OfflineMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineMap.swift; sourceTree = "<group>"; };
+		B10000000000000000000015 /* TrackRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackRecorder.swift; sourceTree = "<group>"; };
+		B10000000000000000000016 /* MapPanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapPanels.swift; sourceTree = "<group>"; };
+		B10000000000000000000007 /* KikoMap.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -134,7 +154,12 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000005 /* Assets.xcassets in Resources */,
+				A10000000000000000000010 /* LinkWatermark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* LinkWatermark.swift */; };
+		A10000000000000000000011 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000013 /* Navigation.swift */; };
+		A10000000000000000000012 /* OfflineMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000014 /* OfflineMap.swift */; };
+		A10000000000000000000013 /* TrackRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000015 /* TrackRecorder.swift */; };
+		A10000000000000000000014 /* MapPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000016 /* MapPanels.swift */; };
+		A10000000000000000000005 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -153,6 +178,11 @@
 				A10000000000000000000007 /* Devices.swift in Sources */,
 				A10000000000000000000008 /* Videos.swift in Sources */,
 				A10000000000000000000009 /* WatermarkRemover.swift in Sources */,
+				A10000000000000000000014 /* MapPanels.swift in Sources */,
+				A10000000000000000000013 /* TrackRecorder.swift in Sources */,
+				A10000000000000000000012 /* OfflineMap.swift in Sources */,
+				A10000000000000000000011 /* Navigation.swift in Sources */,
+				A10000000000000000000010 /* LinkWatermark.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -184,7 +214,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KikoMap/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -192,7 +222,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kiko.map;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -206,7 +236,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KikoMap/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -214,7 +244,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kiko.map;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
