@@ -55,6 +55,8 @@ struct MapViewRepresentable: UIViewRepresentable {
     var onMapTap: ((CLLocationCoordinate2D) -> Void)?
     /// 指南针点按回正（token 变化时地图朝北）
     var resetHeadingToken: Int = 0
+    /// 地图相机朝向变化回调（旋转了才显示回正按钮）
+    var onCameraHeadingChange: ((Double) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -62,8 +64,8 @@ struct MapViewRepresentable: UIViewRepresentable {
         let map = MKMapView()
         map.delegate = context.coordinator
         map.showsUserLocation = true
-        map.showsCompass = true
-        map.showsScale = true
+        map.showsCompass = false // 自带指南针常驻太挡视野，用旋转才出现的回正按钮代替
+        map.showsScale = false
         let initial = userLocation?.coordinate ?? CLLocationCoordinate2D(latitude: 22.817, longitude: 108.366)
         map.setRegion(MKCoordinateRegion(center: initial, latitudinalMeters: 6000, longitudinalMeters: 6000), animated: false)
         let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
@@ -359,7 +361,14 @@ struct MapViewRepresentable: UIViewRepresentable {
             return MKOverlayRenderer(overlay: overlay)
         }
 
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            let heading = mapView.camera.heading
+            DispatchQueue.main.async { self.parent.onCameraHeadingChange?(heading) }
+        }
+
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            let heading = mapView.camera.heading
+            DispatchQueue.main.async { self.parent.onCameraHeadingChange?(heading) }
             let newRegion = mapView.region
             DispatchQueue.main.async {
                 let old = self.parent.region

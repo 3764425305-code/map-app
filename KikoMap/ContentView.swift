@@ -63,6 +63,9 @@ struct ContentView: View {
     @State private var showShare = false
     @State private var displayTrack: TrackRecord?
     @State private var showTools = false // 功能按钮默认收起成顶部悬浮按钮
+    @State private var showNearbyChips = false // 周边分类默认隐藏，功能菜单里点「周边」才出现
+    @State private var showInfoDetail = false // 左下小胶囊展开详情
+    @State private var mapHeading: Double = 0 // 地图相机朝向，旋转了才显示回正按钮
     @FocusState private var searchFocused: Bool
     @Namespace private var navNamespace
 
@@ -231,52 +234,55 @@ struct ContentView: View {
                 onMapTap: { coord in
                     if measuring { measurePoints.append(coord) }
                 },
-                resetHeadingToken: resetHeadingToken
+                resetHeadingToken: resetHeadingToken,
+                onCameraHeadingChange: { heading in
+                    if abs(heading - mapHeading) > 2 { mapHeading = heading }
+                }
             )
             .ignoresSafeArea()
 
-            // 顶部：城市胶囊 + 图层菜单 + 定位，下方限行胶囊和周边分类
+            // 顶部只留搜索栏 + 图层按钮，城市名并入搜索栏
             VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "location.fill").font(.system(size: 13, weight: .bold))
-                    Text(location.city ?? (location.authorized ? "定位中…" : "未定位"))
-                        .font(.system(size: 15, weight: .semibold))
-                    if store.offlineMode {
-                        Text("离线")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Color.orange, in: Capsule())
-                    }
-                }
-                .foregroundColor(.primary)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .glassCard(radius: 20)
-                .allowsHitTesting(false)
-                Spacer().allowsHitTesting(false)
-                styleMenu
                 Button {
                     haptic()
-                    if location.authorized { locateToken += 1 } else { location.request() }
+                    withAnimation { showSearch = true }
                 } label: {
-                    Image(systemName: "location.circle.fill")
-                        .font(.system(size: 21))
-                        .foregroundColor(KikoTheme.blue)
-                        .frame(width: 44, height: 44)
-                        .glassCard(radius: 22)
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(KikoTheme.teal)
+                        Text(location.city.map { "\($0) · 搜地点、店名" } ?? "搜地点、店名、地址")
+                            .font(.system(size: 15))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        if store.offlineMode {
+                            Text("离线")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Color.orange, in: Capsule())
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14).frame(height: 44)
+                    .glassCard(radius: 22)
                 }
                 .buttonStyle(PressStyle())
+                styleMenu
             }
             .padding(.horizontal, 16)
 
-            if let status = restrictionStatus(settings: store.restriction, plate: store.licensePlate) {
+            // 限行只在今天真的限行时才出现，平时不占地方
+            if let status = restrictionStatus(settings: store.restriction, plate: store.licensePlate),
+               status.isRestrictedToday {
                 RestrictionCapsule(status: status)
                     .padding(.horizontal, 16)
                     .allowsHitTesting(false)
             }
 
-            // 周边快捷分类
+            // 周边快捷分类：默认隐藏，功能菜单点「周边」才出现
+            if showNearbyChips {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
                     ForEach(NearbyCategory.all) { category in
@@ -312,36 +318,58 @@ struct ContentView: View {
             // 必须固定高度：不设的话横向 ScrollView 会在 VStack 里撑满全屏，
             // 透明盖住地图把拖动全吞掉（地图滑不动的根因）
             .frame(height: 38)
+            .transition(.move(edge: .top).combined(with: .opacity))
+            }
             }
             .padding(.top, 8)
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: showNearbyChips)
 
-            // 左侧测速/天气/指南针 + 右侧功能按钮
-            VStack {
-                HStack(alignment: .top) {
-                    VStack(spacing: 10) {
-                        SpeedBadge(speedKmh: location.speedKmh, altitude: location.altitude)
-                            .allowsHitTesting(false)
-                        WeatherBadge(weather: weather, city: location.city) {
-                            showWeather = true
-                        }
-                        CompassBadge(headingDegrees: location.headingDegrees) {
-                            resetHeadingToken += 1
-                            showToast("地图已朝北")
-                        }
-                    }
-                    Spacer().allowsHitTesting(false)
-                }
-                .padding(.leading, 10)
-                .padding(.trailing, 8)
-                Spacer().allowsHitTesting(false)
+            // 左下角一个小胶囊：速度 + 天气，点开才看海拔/指南针/天气详情
+            if !showSearch, !route.isActive, store.selectedPlace == nil, !measuring, !showNearbyList {
+                infoCapsule
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 12)
+                    .padding(.bottom, 104)
             }
-            .padding(.top, 142)
+
+            // 右下角：地图旋转了才出现的回正按钮 + 定位小圆钮
+            VStack(spacing: 10) {
+                if abs(mapHeading.truncatingRemainder(dividingBy: 360)) > 3 {
+                    Button {
+                        haptic()
+                        resetHeadingToken += 1
+                    } label: {
+                        Image(systemName: "location.north.fill")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(.red)
+                            .rotationEffect(.degrees(-mapHeading))
+                            .frame(width: 44, height: 44)
+                            .glassCard(radius: 22)
+                    }
+                    .buttonStyle(PressStyle())
+                    .transition(.scale.combined(with: .opacity))
+                }
+                Button {
+                    haptic()
+                    if location.authorized { locateToken += 1 } else { location.request() }
+                } label: {
+                    Image(systemName: "location.circle.fill")
+                        .font(.system(size: 21))
+                        .foregroundColor(KikoTheme.blue)
+                        .frame(width: 44, height: 44)
+                        .glassCard(radius: 22)
+                }
+                .buttonStyle(PressStyle())
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.trailing, 12)
             .padding(.bottom, 104)
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: abs(mapHeading) > 3)
 
             // 功能按钮收进顶部空白处的一个悬浮按钮，默认收起不挡地图
             toolsCluster
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(.top, 104)
+                .padding(.top, 64)
                 .padding(.trailing, 12)
 
             // 轨迹记录中 / 查看轨迹提示条
@@ -535,6 +563,7 @@ struct ContentView: View {
 
     private func searchNearby(_ category: NearbyCategory) {
         haptic()
+        withAnimation { showNearbyChips = false }
         guard !search.searching else { return }
         nearbyCategory = category
         showNearbyList = true
@@ -603,6 +632,12 @@ struct ContentView: View {
 
             if showTools {
                 VStack(alignment: .trailing, spacing: 6) {
+                    toolButton(icon: "fork.knife", color: KikoTheme.teal,
+                               label: showNearbyChips ? "收起周边" : "周边") {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                            showNearbyChips.toggle()
+                        }
+                    }
                     toolButton(icon: "star.fill", color: .orange, label: "收藏") {
                         showFavorites = true
                     }
@@ -680,22 +715,94 @@ struct ContentView: View {
                 Label("实时路况", systemImage: "car")
             }
         } label: {
-            HStack(spacing: 5) {
+            ZStack(alignment: .topTrailing) {
                 Image(systemName: "square.3.layers.3d")
-                    .font(.system(size: 17, weight: .semibold))
-                Text(store.style.rawValue)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(KikoTheme.teal)
+                    .frame(width: 44, height: 44)
+                    .glassCard(radius: 22)
                 if store.showTraffic {
-                    Text("路况")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.orange, in: Capsule())
+                    Circle().fill(Color.orange)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                        .offset(x: 2, y: -2)
                 }
             }
-            .foregroundColor(KikoTheme.teal)
-            .padding(.horizontal, 12).frame(height: 44)
-            .glassCard(radius: 22)
+        }
+    }
+
+    // 左下小胶囊：平时只有速度+天气温度，点开展开海拔/指南针/天气
+    private var infoCapsule: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showInfoDetail {
+                VStack(alignment: .leading, spacing: 7) {
+                    if let altitude = location.altitude {
+                        infoRow(icon: "mountain.2.fill", text: "海拔 \(Int(altitude.rounded())) 米")
+                    }
+                    infoRow(icon: "safari.fill",
+                            text: location.headingDegrees.map {
+                                "\(headingDirectionText($0)) \(Int($0.rounded()))°"
+                            } ?? "指南针暂无数据")
+                    if let snap = weather.snapshot {
+                        let info = weatherDescription(code: snap.weatherCode, isDay: snap.isDay)
+                        let range = (snap.todayMin != nil && snap.todayMax != nil)
+                            ? " \(Int(snap.todayMin!.rounded()))°~\(Int(snap.todayMax!.rounded()))°" : ""
+                        infoRow(icon: info.icon, text: "\(info.text)\(range)")
+                    }
+                    Button {
+                        haptic()
+                        showInfoDetail = false
+                        showWeather = true
+                    } label: {
+                        Text("天气详情")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(KikoTheme.primaryGradient, in: Capsule())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .padding(12)
+                .glassCard(radius: 20)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            Button {
+                haptic()
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    showInfoDetail.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("\(Int(location.speedKmh.rounded()))")
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                        .foregroundColor(KikoTheme.ink)
+                    Text("km/h").font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    if let snap = weather.snapshot {
+                        Divider().frame(height: 16)
+                        Image(systemName: weatherDescription(code: snap.weatherCode, isDay: snap.isDay).icon)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.orange)
+                        Text("\(Int(snap.temperature.rounded()))°")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundColor(KikoTheme.ink)
+                    }
+                }
+                .padding(.horizontal, 13).frame(height: 40)
+                .glassCard(radius: 20)
+            }
+            .buttonStyle(PressStyle())
+        }
+    }
+
+    private func infoRow(icon: String, text: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(KikoTheme.teal)
+                .frame(width: 18)
+            Text(text).font(.system(size: 14, weight: .semibold))
+                .foregroundColor(KikoTheme.ink)
         }
     }
 
@@ -856,36 +963,18 @@ struct ContentView: View {
 
     // MARK: 底部胶囊导航
     private var bottomNav: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 4) {
-                navItem(icon: "map", label: "地图", index: 0)
-                navItem(icon: "web.camera", label: "设备", index: 1)
-                navItem(icon: "play.rectangle", label: "视频", index: 2)
-                navItem(icon: "person", label: "我的", index: 3)
-            }
-            .padding(6)
-            .background(Color(red: 0.07, green: 0.13, blue: 0.16).opacity(0.92),
-                        in: RoundedRectangle(cornerRadius: 34, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 12)
-
-            Button {
-                haptic(.medium)
-                withAnimation { tab = 0; showSearch = true }
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 62, height: 62)
-                    .background(LinearGradient(colors: [KikoTheme.mint, KikoTheme.teal],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                                in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
-                    .shadow(color: KikoTheme.teal.opacity(0.45), radius: 18, x: 0, y: 9)
-            }
-            .buttonStyle(PressStyle())
+        HStack(spacing: 4) {
+            navItem(icon: "map", label: "地图", index: 0)
+            navItem(icon: "web.camera", label: "设备", index: 1)
+            navItem(icon: "play.rectangle", label: "视频", index: 2)
+            navItem(icon: "person", label: "我的", index: 3)
         }
+        .padding(6)
+        .background(Color(red: 0.07, green: 0.13, blue: 0.16).opacity(0.92),
+                    in: RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous)
+            .stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 12)
         .padding(.bottom, 14)
     }
 
