@@ -91,7 +91,8 @@ struct ContentView: View {
                 }, recorder: recorder, onToggleRecording: toggleRecording,
                    onViewTrack: viewTrack)
             }
-            if !navigating {
+            // 导航中清屏、搜索时给结果腾地方：底部导航都滑下去隐藏
+            if !navigating, !(tab == 0 && (showSearch || searchFocused)) {
                 bottomNav
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -108,6 +109,8 @@ struct ContentView: View {
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: tab)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: navigating)
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showSearch)
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: searchFocused)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: toast)
         .onAppear {
             location.request()

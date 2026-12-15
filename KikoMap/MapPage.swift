@@ -66,6 +66,9 @@ struct MapViewRepresentable: UIViewRepresentable {
         map.showsUserLocation = true
         map.showsCompass = false // 自带指南针常驻太挡视野，用旋转才出现的回正按钮代替
         map.showsScale = false
+        // 地图自带商家 POI 可点选（iOS 16 selectableMapFeatures），不设这个点商家没反应
+        map.selectableMapFeatures = [.pointsOfInterest]
+        map.pointOfInterestFilter = .includingAll
         let initial = userLocation?.coordinate ?? CLLocationCoordinate2D(latitude: 22.817, longitude: 108.366)
         map.setRegion(MKCoordinateRegion(center: initial, latitudinalMeters: 6000, longitudinalMeters: 6000), animated: false)
         let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
@@ -76,7 +79,7 @@ struct MapViewRepresentable: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
-        tap.isEnabled = measuring // 只在测距模式启用，平时不碰地图手势
+        // 常开：测距模式加点，平时点空白关商家详情卡；cancelsTouchesInView=false 不吞拖动
         context.coordinator.tapGesture = tap
         map.addGestureRecognizer(tap)
         context.coordinator.mapView = map
@@ -86,9 +89,6 @@ struct MapViewRepresentable: UIViewRepresentable {
     func updateUIView(_ map: MKMapView, context: Context) {
         let coord = context.coordinator
         coord.parent = self
-        if coord.tapGesture?.isEnabled != measuring {
-            coord.tapGesture?.isEnabled = measuring
-        }
 
         // 地图风格 / 离线覆盖层
         let wantedType: MKMapType
@@ -287,15 +287,27 @@ struct MapViewRepresentable: UIViewRepresentable {
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
-            guard parent.measuring, gesture.state == .ended, let map = mapView else { return }
+            guard gesture.state == .ended, let map = mapView else { return }
             let point = gesture.location(in: map)
-            let coord = map.convert(point, toCoordinateFrom: map)
-            haptic()
-            parent.onMapTap?(coord)
+            if parent.measuring {
+                let coord = map.convert(point, toCoordinateFrom: map)
+                haptic()
+                parent.onMapTap?(coord)
+                return
+            }
+            // 点空白处关闭商家详情卡；点在标注上不关（didSelect 负责打开）
+            guard parent.store.selectedPlace != nil else { return }
+            for ann in map.annotations where !(ann is MKUserLocation) {
+                if let view = map.view(for: ann), view.frame.insetBy(dx: -12, dy: -12).contains(point) {
+                    return
+                }
+            }
+            DispatchQueue.main.async { self.parent.store.selectedPlace = nil }
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             if annotation is MKUserLocation { return nil }
+            if annotation is MKMapFeatureAnnotation { return nil } // 地图自带商家，用系统标注样式
             guard let placeAnn = annotation as? PlaceAnnotation else { return nil }
             let reuse = "place"
             var view = mapView.dequeueReusableAnnotationView(withIdentifier: reuse) as? MKMarkerAnnotationView
@@ -331,14 +343,39 @@ struct MapViewRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-            guard let ann = view.annotation as? PlaceAnnotation else { return }
-            if parent.measuring {
-                mapView.deselectAnnotation(ann, animated: false)
+            guard let annotation = view.annotation else { return }
+            defer { mapView.deselectAnnotation(annotation, animated: false) }
+            if parent.measuring { return }
+            // 地图自带商家 POI：构造 PlaceItem 打开现有详情卡，地址反地理编码补
+            if let feature = annotation as? MKMapFeatureAnnotation {
+                haptic()
+                let name = feature.title ?? "商家"
+                let coord = feature.coordinate
+                let place = PlaceItem(
+                    id: "poi-\(String(format: "%.5f", coord.latitude))-\(String(format: "%.5f", coord.longitude))-\(name)",
+                    name: name, address: "", coordinate: coord,
+                    phone: nil, category: poiCategoryLabel(feature.pointOfInterestCategory))
+                DispatchQueue.main.async { self.parent.store.selectedPlace = place }
+                CLGeocoder().reverseGeocodeLocation(
+                    CLLocation(latitude: coord.latitude, longitude: coord.longitude)) { placemarks, _ in
+                    guard let pm = placemarks?.first else { return }
+                    let addr = [pm.locality, pm.subLocality, pm.thoroughfare, pm.subThoroughfare]
+                        .compactMap { $0 }.joined()
+                    guard !addr.isEmpty else { return }
+                    DispatchQueue.main.async {
+                        if self.parent.store.selectedPlace?.id == place.id {
+                            var updated = place
+                            updated.address = addr
+                            self.parent.store.selectedPlace = updated
+                        }
+                    }
+                }
                 return
             }
+            guard let ann = annotation as? PlaceAnnotation else { return }
+            if case .measure = ann.kind { return } // 测距点不打开详情
             haptic()
             DispatchQueue.main.async { self.parent.store.selectedPlace = ann.place }
-            mapView.deselectAnnotation(ann, animated: false)
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
