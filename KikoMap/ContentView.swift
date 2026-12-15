@@ -237,6 +237,7 @@ struct ContentView: View {
             MapViewRepresentable(
                 store: store,
                 userLocation: location.location,
+                locationManager: location,
                 onLongPress: { coord in reverseGeocode(coord) },
                 region: $region,
                 locateToken: locateToken,

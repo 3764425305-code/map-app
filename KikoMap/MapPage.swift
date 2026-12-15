@@ -1,6 +1,7 @@
 import SwiftUI
 import MapKit
 import CoreLocation
+import Combine
 
 // MARK: - 标注与覆盖层类型
 
@@ -25,6 +26,91 @@ final class PlaceAnnotation: NSObject, MKAnnotation {
     var diffKey: String { "\(place.id)|\(kind)" }
 }
 
+/// 定位精度圈（自定义蓝点时替代系统精度圈）
+final class UserAccuracyCircle: MKCircle {}
+
+/// 自定义定位标注：蓝点 + 方向扇形。
+/// 系统扇形只在跟随模式下可靠转动，平时可能不显示/不更新；
+/// 这里用与指南针同一数据源（LocationManager.headingDegrees，trueHeading 优先）驱动，
+/// 屏幕转角 = 设备朝向 - 地图相机朝向，北朝上时扇形指设备朝向，跟随朝向时扇形朝上。
+final class UserLocationAnnotationView: MKAnnotationView {
+    private let coneContainer = CALayer()
+    private let coneGradient = CAGradientLayer()
+    private let coneMask = CAShapeLayer()
+    private var currentAngle: CGFloat = 0 // 累计转角，走最短路径动画
+    private(set) var hasHeading = false
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        frame = CGRect(x: 0, y: 0, width: 96, height: 96)
+        centerOffset = .zero
+        canShowCallout = false
+        isUserInteractionEnabled = false // 不挡商家 POI 点选
+        displayPriority = .required
+
+        // 方向扇形：以中心为顶点、朝上张开约 56 度，主题色渐变半透明
+        let center = CGPoint(x: 48, y: 48)
+        let radius: CGFloat = 44
+        let halfAngle = CGFloat(28 * Double.pi / 180)
+        let path = UIBezierPath()
+        path.move(to: center)
+        path.addArc(withCenter: center, radius: radius,
+                    startAngle: -CGFloat.pi / 2 - halfAngle,
+                    endAngle: -CGFloat.pi / 2 + halfAngle, clockwise: true)
+        path.close()
+        coneMask.path = path.cgPath
+        coneGradient.frame = bounds
+        coneGradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+        coneGradient.endPoint = CGPoint(x: 0.5, y: 0)
+        coneGradient.mask = coneMask
+        coneContainer.frame = bounds
+        coneContainer.addSublayer(coneGradient)
+        coneContainer.isHidden = true // 没朝向数据时只显示蓝点
+        layer.addSublayer(coneContainer)
+
+        // 蓝点：白边 + 轻阴影，和系统样式一致
+        let dot = CALayer()
+        dot.frame = CGRect(x: 39, y: 39, width: 18, height: 18)
+        dot.cornerRadius = 9
+        dot.backgroundColor = UIColor.systemBlue.cgColor
+        dot.borderColor = UIColor.white.cgColor
+        dot.borderWidth = 3
+        dot.shadowColor = UIColor.black.cgColor
+        dot.shadowOpacity = 0.25
+        dot.shadowRadius = 3
+        dot.shadowOffset = CGSize(width: 0, height: 1)
+        layer.addSublayer(dot)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setConeColor(_ color: UIColor) {
+        coneGradient.colors = [color.withAlphaComponent(0.42).cgColor,
+                               color.withAlphaComponent(0.04).cgColor]
+    }
+
+    /// screenDegrees：扇形在屏幕上应指的方向（0=上/北，顺时针）
+    func setScreenHeading(_ screenDegrees: Double?) {
+        guard let screenDegrees else {
+            hasHeading = false
+            coneContainer.isHidden = true
+            return
+        }
+        hasHeading = true
+        coneContainer.isHidden = false
+        let target = CGFloat(screenDegrees * Double.pi / 180)
+        var delta = (target - currentAngle).truncatingRemainder(dividingBy: 2 * .pi)
+        if delta > .pi { delta -= 2 * .pi }
+        if delta < -.pi { delta += 2 * .pi }
+        guard abs(delta) > 0.01 else { return } // 小于约 0.6 度不重绘，省 XS Max
+        currentAngle += delta
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.25)
+        coneContainer.transform = CATransform3DMakeRotation(currentAngle, 0, 0, 1)
+        CATransaction.commit()
+    }
+}
+
 final class RoutePolyline: MKPolyline {}
 final class TrackPolyline: MKPolyline {}
 final class MeasurePolyline: MKPolyline {}
@@ -34,6 +120,8 @@ final class MeasurePolyline: MKPolyline {}
 struct MapViewRepresentable: UIViewRepresentable {
     @ObservedObject var store: AppStore
     var userLocation: CLLocation?
+    /// 朝向数据源（与指南针文字同一份 headingDegrees），Coordinator 直接订阅驱动扇形
+    var locationManager: LocationManager?
     var onLongPress: (CLLocationCoordinate2D) -> Void
     @Binding var region: MKCoordinateRegion
     var locateToken: Int = 0
@@ -91,6 +179,27 @@ struct MapViewRepresentable: UIViewRepresentable {
     func updateUIView(_ map: MKMapView, context: Context) {
         let coord = context.coordinator
         coord.parent = self
+        coord.bindHeadingIfNeeded(to: locationManager)
+
+        // 定位精度圈（自定义蓝点没有系统精度圈，自己画；变化不大不重建）
+        if let loc = userLocation, loc.horizontalAccuracy > 0 {
+            let radius = loc.horizontalAccuracy
+            let old = coord.accuracyOverlay
+            let moved = old.map {
+                CLLocation(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
+                    .distance(from: loc)
+            } ?? .infinity
+            if old == nil || moved > max(10, radius * 0.5)
+                || abs((old?.radius ?? 0) - radius) > radius * 0.2 {
+                if let old { map.removeOverlay(old) }
+                let circle = UserAccuracyCircle(center: loc.coordinate, radius: radius)
+                coord.accuracyOverlay = circle
+                map.addOverlay(circle, level: .aboveRoads)
+            }
+        } else if let old = coord.accuracyOverlay {
+            map.removeOverlay(old)
+            coord.accuracyOverlay = nil
+        }
 
         // 地图风格 / 离线覆盖层
         let wantedType: MKMapType
@@ -201,6 +310,7 @@ struct MapViewRepresentable: UIViewRepresentable {
                     map.removeOverlay(line)
                     map.addOverlay(line, level: .aboveRoads)
                 }
+                coord.userLocationView?.setConeColor(store.theme.primaryUIColor)
             }
         }
 
@@ -269,6 +379,30 @@ struct MapViewRepresentable: UIViewRepresentable {
         var tapGesture: UITapGestureRecognizer?
         var annotationKeys: Set<String>?
         var resetHeadingToken = 0
+        weak var userLocationView: UserLocationAnnotationView?
+        var accuracyOverlay: UserAccuracyCircle?
+        private var headingCancellable: AnyCancellable?
+        private var boundLocationManager: LocationManager?
+        private var lastCameraHeading: Double = 0
+
+        /// 订阅朝向（已在 Store 节流：headingFilter 5°、发布 ≥3°），直接转扇形不走 SwiftUI
+        func bindHeadingIfNeeded(to manager: LocationManager?) {
+            guard let manager, boundLocationManager !== manager else { return }
+            boundLocationManager = manager
+            headingCancellable = manager.$headingDegrees
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.refreshCone() }
+        }
+
+        /// 扇形屏幕转角 = 设备朝向 - 地图相机朝向（与指南针同一 headingDegrees）
+        func refreshCone() {
+            guard let view = userLocationView else { return }
+            if let heading = boundLocationManager?.headingDegrees {
+                view.setScreenHeading(heading - lastCameraHeading)
+            } else {
+                view.setScreenHeading(nil)
+            }
+        }
         // 标注图标静态缓存，避免每次出标注都重新生成 SF Symbol 图片
         static let starImage = UIImage(systemName: "star.fill")
         static let pinImage = UIImage(systemName: "mappin")
@@ -309,7 +443,22 @@ struct MapViewRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-            if annotation is MKUserLocation { return nil }
+            if annotation is MKUserLocation {
+                // 自定义蓝点+方向扇形（系统扇形平时不保证转动），精度圈用 overlay 画
+                let reuse = "userLocation"
+                var view = mapView.dequeueReusableAnnotationView(withIdentifier: reuse)
+                    as? UserLocationAnnotationView
+                if view == nil {
+                    view = UserLocationAnnotationView(annotation: annotation, reuseIdentifier: reuse)
+                } else {
+                    view?.annotation = annotation
+                }
+                view?.setConeColor(parent.store.theme.primaryUIColor)
+                userLocationView = view
+                lastCameraHeading = mapView.camera.heading
+                refreshCone()
+                return view
+            }
             if annotation is MKMapFeatureAnnotation { return nil } // 地图自带商家，用系统标注样式
             guard let placeAnn = annotation as? PlaceAnnotation else { return nil }
             let reuse = "place"
@@ -382,6 +531,13 @@ struct MapViewRepresentable: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let circle = overlay as? UserAccuracyCircle {
+                let renderer = MKCircleRenderer(circle: circle)
+                renderer.fillColor = UIColor.systemBlue.withAlphaComponent(0.07)
+                renderer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.25)
+                renderer.lineWidth = 1
+                return renderer
+            }
             if let tile = overlay as? MKTileOverlay {
                 return MKTileOverlayRenderer(tileOverlay: tile)
             }
@@ -411,6 +567,15 @@ struct MapViewRepresentable: UIViewRepresentable {
                 return renderer
             }
             return MKOverlayRenderer(overlay: overlay)
+        }
+
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            let heading = mapView.camera.heading
+            let diff = abs(heading - lastCameraHeading)
+            if min(diff, 360 - diff) >= 1 {
+                lastCameraHeading = heading
+                refreshCone()
+            }
         }
 
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
