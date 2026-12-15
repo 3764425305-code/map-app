@@ -8,6 +8,8 @@ enum PlaceAnnotationKind {
     case favorite
     case search
     case selected
+    case parking
+    case measure(Int)
 }
 
 final class PlaceAnnotation: NSObject, MKAnnotation {
@@ -25,6 +27,7 @@ final class PlaceAnnotation: NSObject, MKAnnotation {
 
 final class RoutePolyline: MKPolyline {}
 final class TrackPolyline: MKPolyline {}
+final class MeasurePolyline: MKPolyline {}
 
 // MARK: - 地图
 
@@ -44,6 +47,14 @@ struct MapViewRepresentable: UIViewRepresentable {
     var trackToken: String = ""
     /// 导航中跟随用户
     var followUser: Bool = false
+    /// 停车点标注
+    var parkingPlace: PlaceItem?
+    /// 测距模式与点
+    var measuring: Bool = false
+    var measurePoints: [CLLocationCoordinate2D] = []
+    var onMapTap: ((CLLocationCoordinate2D) -> Void)?
+    /// 指南针点按回正（token 变化时地图朝北）
+    var resetHeadingToken: Int = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -58,6 +69,9 @@ struct MapViewRepresentable: UIViewRepresentable {
         let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
         longPress.minimumPressDuration = 0.55
         map.addGestureRecognizer(longPress)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        map.addGestureRecognizer(tap)
         context.coordinator.mapView = map
         return map
     }
@@ -98,7 +112,15 @@ struct MapViewRepresentable: UIViewRepresentable {
         for place in searchResults.prefix(25) where !seen.contains(place.id) {
             wanted.append((place, .search)); seen.insert(place.id)
         }
-        if wanted.count > 40 { wanted = Array(wanted.prefix(40)) }
+        if let parking = parkingPlace, !seen.contains(parking.id) {
+            wanted.append((parking, .parking)); seen.insert(parking.id)
+        }
+        for (index, coord) in measurePoints.enumerated() {
+            let point = PlaceItem(id: "measure-\(index)-\(coord.latitude)-\(coord.longitude)", name: "测距点 \(index + 1)",
+                                  address: "", coordinate: coord)
+            wanted.append((point, .measure(index + 1)))
+        }
+        if wanted.count > 60 { wanted = Array(wanted.prefix(60)) }
         let wantedKeys = Set(wanted.map { "\($0.0.id)|\($0.1)" })
         let existing = map.annotations.compactMap { $0 as? PlaceAnnotation }
         let existingKeys = Set(existing.map { $0.diffKey })
@@ -158,6 +180,28 @@ struct MapViewRepresentable: UIViewRepresentable {
             }
         }
 
+        // 测距线
+        let measureKey = measurePoints.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";")
+        if coord.measureKey != measureKey {
+            coord.measureKey = measureKey
+            if let old = coord.measureOverlay { map.removeOverlay(old); coord.measureOverlay = nil }
+            if measurePoints.count >= 2 {
+                let line = MeasurePolyline(coordinates: measurePoints, count: measurePoints.count)
+                coord.measureOverlay = line
+                map.addOverlay(line, level: .aboveRoads)
+            }
+        }
+
+        // 指南针回正：地图朝北
+        if coord.resetHeadingToken != resetHeadingToken {
+            coord.resetHeadingToken = resetHeadingToken
+            if resetHeadingToken > 0 {
+                let camera = map.camera.copy() as! MKMapCamera
+                camera.heading = 0
+                map.setCamera(camera, animated: true)
+            }
+        }
+
         // 导航跟随
         if coord.followUser != followUser {
             coord.followUser = followUser
@@ -195,6 +239,9 @@ struct MapViewRepresentable: UIViewRepresentable {
         var tileOverlay: CachedTileOverlay?
         var followUser = false
         var themeRaw = ""
+        var measureKey = ""
+        var measureOverlay: MeasurePolyline?
+        var resetHeadingToken = 0
         init(_ parent: MapViewRepresentable) { self.parent = parent }
 
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -203,6 +250,14 @@ struct MapViewRepresentable: UIViewRepresentable {
             let coord = map.convert(point, toCoordinateFrom: map)
             haptic(.medium)
             parent.onLongPress(coord)
+        }
+
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard parent.measuring, gesture.state == .ended, let map = mapView else { return }
+            let point = gesture.location(in: map)
+            let coord = map.convert(point, toCoordinateFrom: map)
+            haptic()
+            parent.onMapTap?(coord)
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
@@ -226,12 +281,27 @@ struct MapViewRepresentable: UIViewRepresentable {
             case .selected:
                 view?.markerTintColor = parent.store.theme.primaryUIColor
                 view?.glyphImage = UIImage(systemName: "mappin.circle.fill")
+                view?.glyphText = nil
+            case .parking:
+                view?.markerTintColor = .systemBlue
+                view?.glyphImage = nil
+                view?.glyphText = "P"
+            case .measure(let number):
+                view?.markerTintColor = parent.store.theme.primaryUIColor
+                view?.glyphImage = nil
+                view?.glyphText = "\(number)"
             }
+            if case .favorite = placeAnn.kind { view?.glyphText = nil }
+            if case .search = placeAnn.kind { view?.glyphText = nil }
             return view
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let ann = view.annotation as? PlaceAnnotation else { return }
+            if parent.measuring {
+                mapView.deselectAnnotation(ann, animated: false)
+                return
+            }
             haptic()
             DispatchQueue.main.async { self.parent.store.selectedPlace = ann.place }
             mapView.deselectAnnotation(ann, animated: false)
@@ -245,6 +315,15 @@ struct MapViewRepresentable: UIViewRepresentable {
                 let renderer = MKPolylineRenderer(polyline: line)
                 renderer.strokeColor = parent.store.theme.primaryUIColor.withAlphaComponent(0.95)
                 renderer.lineWidth = 6
+                renderer.lineCap = .round
+                renderer.lineJoin = .round
+                return renderer
+            }
+            if let line = overlay as? MeasurePolyline {
+                let renderer = MKPolylineRenderer(polyline: line)
+                renderer.strokeColor = parent.store.theme.primaryUIColor.withAlphaComponent(0.95)
+                renderer.lineWidth = 4
+                renderer.lineDashPattern = [2, 6]
                 renderer.lineCap = .round
                 renderer.lineJoin = .round
                 return renderer
@@ -361,6 +440,45 @@ final class SearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
             results = []
         }
         completion()
+    }
+
+    /// 周边分类搜索：以地图中心/定位为圆心小范围搜，按距离排序，上限 20
+    func searchNearby(category: NearbyCategory, center: CLLocationCoordinate2D,
+                      userLocation: CLLocation?, completion: @escaping () -> Void) {
+        searching = true
+        errorText = nil
+        activeSearch?.cancel()
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = category.keyword
+        request.region = MKCoordinateRegion(center: center, latitudinalMeters: 8000, longitudinalMeters: 8000)
+        request.resultTypes = [.pointOfInterest]
+        request.pointOfInterestFilter = MKPointOfInterestFilter(including: category.poiCategories)
+        let search = MKLocalSearch(request: request)
+        activeSearch = search
+        let origin = userLocation ?? CLLocation(latitude: center.latitude, longitude: center.longitude)
+        search.start { [weak self] response, error in
+            DispatchQueue.main.async {
+                guard let self else { completion(); return }
+                self.searching = false
+                if let items = response?.mapItems, !items.isEmpty {
+                    var places = items.map {
+                        self.placeItem(from: $0, fallbackName: category.title, fallbackAddress: "")
+                    }
+                    places.sort {
+                        CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: origin)
+                            < CLLocation(latitude: $1.latitude, longitude: $1.longitude).distance(from: origin)
+                    }
+                    self.results = Array(places.prefix(20))
+                } else if let error {
+                    self.errorText = "附近没找到\(category.title)：\(error.localizedDescription)"
+                    self.results = []
+                } else {
+                    self.errorText = "附近没找到\(category.title)，挪一下地图再试"
+                    self.results = []
+                }
+                completion()
+            }
+        }
     }
 
     func search(keyword: String, center: CLLocationCoordinate2D, userLocation: CLLocation?, completion: @escaping () -> Void) {

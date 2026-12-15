@@ -42,6 +42,7 @@ struct PrimaryButton: View {
 
 struct SpeedBadge: View {
     var speedKmh: Double
+    var altitude: Double? = nil
     var body: some View {
         VStack(spacing: 0) {
             Text("\(Int(speedKmh.rounded()))")
@@ -50,8 +51,15 @@ struct SpeedBadge: View {
             Text("km/h")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(.secondary)
+            if let altitude {
+                Text("海拔 \(Int(altitude.rounded())) 米")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(KikoTheme.teal)
+                    .padding(.top, 2)
+            }
         }
-        .frame(width: 68, height: 62)
+        .padding(.vertical, 7)
+        .frame(minWidth: 76)
         .glassCard(radius: 20)
     }
 }
@@ -65,6 +73,7 @@ struct PlaceDetailCard: View {
     var onToggleFavorite: () -> Void
     var onNavigate: () -> Void
     var onClose: () -> Void
+    @State private var showShare = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -125,6 +134,18 @@ struct PlaceDetailCard: View {
                                 in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
+                Button {
+                    haptic()
+                    showShare = true
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(KikoTheme.teal)
+                        .frame(width: 50, height: 50)
+                        .background(KikoTheme.mint.opacity(0.16),
+                                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
                 if let phone = place.phone, !phone.isEmpty {
                     Button {
                         haptic()
@@ -146,6 +167,10 @@ struct PlaceDetailCard: View {
         }
         .padding(16)
         .glassCard(radius: 28)
+        .sheet(isPresented: $showShare) {
+            ShareSheet(items: [locationShareText(name: place.name, address: place.address,
+                                                 coordinate: place.coordinate)])
+        }
     }
 
     private func call(_ phone: String) {
@@ -324,6 +349,7 @@ struct FavoritesRecentsSheet: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var tab = 0   // 0 收藏 1 最近
+    @State private var sharePlace: PlaceItem?
     var onPick: (PlaceItem) -> Void
     var onNavigate: (PlaceItem) -> Void
 
@@ -452,6 +478,15 @@ struct FavoritesRecentsSheet: View {
 
             Button {
                 haptic()
+                sharePlace = place
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .foregroundColor(KikoTheme.teal)
+                    .frame(width: 34, height: 44)
+            }
+            .buttonStyle(PressStyle())
+            Button {
+                haptic()
                 onDelete()
             } label: {
                 Image(systemName: "trash").foregroundColor(.red.opacity(0.8))
@@ -461,6 +496,10 @@ struct FavoritesRecentsSheet: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .glassCard(radius: 24)
+        .sheet(item: $sharePlace) { place in
+            ShareSheet(items: [locationShareText(name: place.name, address: place.address,
+                                                 coordinate: place.coordinate)])
+        }
     }
 }
 

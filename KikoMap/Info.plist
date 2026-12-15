@@ -20,6 +20,10 @@
 	<string>APPL</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tmri12123</string>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于在地图上显示你的位置、计算地点距离和优先搜索你所在城市的地点</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

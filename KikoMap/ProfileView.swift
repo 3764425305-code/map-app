@@ -19,6 +19,7 @@ struct ProfileView: View {
     @State private var showClearHistory = false
     @StateObject private var voicePreview = VoicePreviewPlayer()
     @State private var voiceOptions: [VoiceOption] = VoiceCatalog.options()
+    @State private var sharePlace: PlaceItem?
 
     private let ink = Color(red: 0.07, green: 0.13, blue: 0.16)
     private var mint: Color { store.theme.primary }
@@ -28,6 +29,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 24) {
                 heroCard
                 themeSection
+                carSection
                 voiceSection
                 styleSection
                 favoritesSection
@@ -88,6 +90,10 @@ struct ProfileView: View {
             TracksSheet(recorder: recorder, onToggleRecording: onToggleRecording,
                         onViewTrack: onViewTrack)
                 .environmentObject(store)
+        }
+        .sheet(item: $sharePlace) { place in
+            ShareSheet(items: [locationShareText(name: place.name, address: place.address,
+                                                 coordinate: place.coordinate)])
         }
     }
 
@@ -230,6 +236,186 @@ struct ProfileView: View {
         .buttonStyle(PressStyle())
     }
 
+
+
+    // 车主工具：车牌、违章查询入口、限行提醒
+    private var carSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("车主工具", icon: "car.fill")
+            VStack(spacing: 0) {
+                if let status = restrictionStatus(settings: store.restriction, plate: store.licensePlate) {
+                    HStack(spacing: 12) {
+                        rowIcon(status.isRestrictedToday ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                                status.isRestrictedToday ? .red : .green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(status.headline)
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(status.isRestrictedToday ? .red : ink)
+                            Text(status.detail)
+                                .font(.system(size: 12)).foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 15).padding(.vertical, 12)
+                    Divider().padding(.leading, 66)
+                }
+
+                HStack(spacing: 13) {
+                    rowIcon("creditcard.fill", .blue)
+                    Text("车牌号").font(.system(size: 16)).foregroundColor(ink)
+                    Spacer()
+                    TextField("如 桂A12345", text: $store.licensePlate)
+                        .font(.system(size: 16, weight: .semibold))
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .frame(width: 140)
+                        .onChange(of: store.licensePlate) { value in
+                            let upper = value.uppercased()
+                            if upper != value { store.licensePlate = upper }
+                        }
+                }
+                .padding(.horizontal, 15).padding(.vertical, 11)
+
+                Divider().padding(.leading, 66)
+                Button {
+                    haptic(.medium)
+                    openTraffic12123()
+                } label: {
+                    HStack(spacing: 13) {
+                        rowIcon("magnifyingglass", .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("违章查询").font(.system(size: 16)).foregroundColor(ink)
+                            Text("没有公开接口，点开交管12123查询")
+                                .font(.system(size: 12)).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.secondary.opacity(0.6))
+                    }
+                    .padding(.horizontal, 15).padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+
+                Divider().padding(.leading, 66)
+                toggleRow(icon: "calendar", color: .red,
+                          title: "限行提醒", isOn: restrictionBinding(\.enabled))
+
+                if store.restriction.enabled {
+                    Divider().padding(.leading, 66)
+                    HStack(spacing: 13) {
+                        rowIcon("building.2.fill", .teal)
+                        Text("所在城市").font(.system(size: 16)).foregroundColor(ink)
+                        Spacer()
+                        TextField("如 北京", text: restrictionBinding(\.city))
+                            .font(.system(size: 16))
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 120)
+                    }
+                    .padding(.horizontal, 15).padding(.vertical, 11)
+
+                    Divider().padding(.leading, 66)
+                    HStack(spacing: 13) {
+                        rowIcon("number.circle.fill", .purple)
+                        Text("车牌尾号").font(.system(size: 16)).foregroundColor(ink)
+                        Spacer()
+                        Picker("车牌尾号", selection: restrictionBinding(\.plateTail)) {
+                            Text("按车牌").tag(-1)
+                            ForEach(0...9, id: \.self) { digit in
+                                Text("\(digit)").tag(digit)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(mint)
+                    }
+                    .padding(.horizontal, 15).padding(.vertical, 8)
+
+                    Divider().padding(.leading, 66)
+                    HStack(spacing: 13) {
+                        rowIcon("arrow.triangle.2.circlepath", .indigo)
+                        Text("限行规则").font(.system(size: 16)).foregroundColor(ink)
+                        Spacer()
+                        Picker("限行规则", selection: restrictionBinding(\.ruleType)) {
+                            ForEach(RestrictionRuleType.allCases) { rule in
+                                Text(rule.rawValue).tag(rule)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(mint)
+                    }
+                    .padding(.horizontal, 15).padding(.vertical, 8)
+
+                    if store.restriction.ruleType == .custom {
+                        Divider().padding(.leading, 66)
+                        customRestrictionEditor
+                    }
+                }
+            }
+            .glassCard(radius: 26)
+            Text("限行判断按你选的规则算，各地轮换周期和节假日安排不同，以当地交管公告为准。")
+                .font(.system(size: 13)).foregroundColor(.secondary)
+        }
+    }
+
+    private func restrictionBinding<T>(_ keyPath: WritableKeyPath<RestrictionSettings, T>) -> Binding<T> {
+        Binding(
+            get: { store.restriction[keyPath: keyPath] },
+            set: { newValue in
+                var settings = store.restriction
+                settings[keyPath: keyPath] = newValue
+                store.restriction = settings
+            })
+    }
+
+    private var customRestrictionEditor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("自定义：点选每个工作日限行的尾号")
+                .font(.system(size: 14, weight: .semibold)).foregroundColor(ink)
+            ForEach(Array([(2, "周一"), (3, "周二"), (4, "周三"), (5, "周四"), (6, "周五")].enumerated()), id: \.offset) { _, pair in
+                let weekday = pair.0
+                let label = pair.1
+                HStack(spacing: 8) {
+                    Text(label)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 42, alignment: .leading)
+                    ForEach(0...9, id: \.self) { digit in
+                        let selected = (store.restriction.customWeekdayTails[String(weekday)] ?? []).contains(digit)
+                        Button {
+                            haptic()
+                            toggleCustomTail(weekday: weekday, digit: digit)
+                        } label: {
+                            Text("\(digit)")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(selected ? .white : ink)
+                                .frame(width: 26, height: 26)
+                                .background(selected ? AnyShapeStyle(KikoTheme.primaryGradient)
+                                                     : AnyShapeStyle(Color.primary.opacity(0.07)),
+                                            in: Circle())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 15).padding(.vertical, 12)
+    }
+
+    private func toggleCustomTail(weekday: Int, digit: Int) {
+        var settings = store.restriction
+        var tails = settings.customWeekdayTails[String(weekday)] ?? []
+        if tails.contains(digit) {
+            tails.removeAll { $0 == digit }
+        } else {
+            tails.append(digit)
+            tails.sort()
+        }
+        settings.customWeekdayTails[String(weekday)] = tails
+        store.restriction = settings
+    }
 
     // 导航语音：系统中文语音 + 几个外语语音，可试听，语速三档
     private var voiceSection: some View {
@@ -421,6 +607,11 @@ struct ProfileView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
+                            Button { haptic(); sharePlace = place } label: {
+                                Image(systemName: "square.and.arrow.up").foregroundColor(mint)
+                                    .frame(width: 36, height: 44)
+                            }
+                            .buttonStyle(PressStyle())
                             Button { haptic(); deleteTarget = place } label: {
                                 Image(systemName: "trash").foregroundColor(.red.opacity(0.8))
                                     .frame(width: 36, height: 44)
@@ -608,6 +799,11 @@ struct ChangelogView: View {
                         "修卡顿：搜索防抖、标注上限、定位节流",
                         "主题颜色：10 套可选，「我的」页切换全 app 生效",
                         "导航语音包：普通话/粤语/台湾腔等可选，可试听，语速三档",
+                        "周边快捷：美食、加油站、停车场、厕所、超市等一键找",
+                        "天气：当前温度、逐小时和未来 7 天预报",
+                        "车主工具：违章查询跳交管12123、限行提醒、停车记录",
+                        "指南针、海拔、测距、分享位置、家人位置（手动版）",
+                        "路况开关和卫星图在地图右上角图层菜单",
                     ])
                     versionBlock(version: "1.2", date: "视频页", items: [
                         "底部导航加「视频」：地图 / 设备 / 视频 / 我的",

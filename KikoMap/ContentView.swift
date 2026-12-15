@@ -39,6 +39,7 @@ struct ContentView: View {
     @StateObject private var route = RouteModel()
     @StateObject private var recorder = TrackRecorder()
     @StateObject private var offlineManager = OfflineTileManager()
+    @StateObject private var weather = WeatherService()
     @State private var tab: Int = 0 // 0 地图 1 设备 2 视频 3 我的
     @State private var showSearch = false
     @State private var keyword = ""
@@ -50,6 +51,16 @@ struct ContentView: View {
     @State private var showFavorites = false
     @State private var showTracks = false
     @State private var showOffline = false
+    @State private var showWeather = false
+    @State private var showParking = false
+    @State private var showFamily = false
+    @State private var nearbyCategory: NearbyCategory?
+    @State private var showNearbyList = false
+    @State private var measuring = false
+    @State private var measurePoints: [CLLocationCoordinate2D] = []
+    @State private var resetHeadingToken = 0
+    @State private var shareText: String?
+    @State private var showShare = false
     @State private var displayTrack: TrackRecord?
     @FocusState private var searchFocused: Bool
     @Namespace private var navNamespace
@@ -120,6 +131,37 @@ struct ContentView: View {
             OfflineSheet(manager: offlineManager, currentRegion: region)
                 .environmentObject(store)
         }
+        .sheet(isPresented: $showWeather) {
+            WeatherSheet(weather: weather, city: location.city,
+                         coordinate: location.location?.coordinate)
+        }
+        .sheet(isPresented: $showParking) {
+            ParkingSheet(currentLocation: location.location,
+                         onNavigate: { place in startRoute(to: place) },
+                         onToast: showToast)
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showFamily) {
+            FamilyLocationSheet(currentLocation: location.location, currentCity: location.city,
+                                onPick: { place in store.jump(to: place) },
+                                onNavigate: { place in startRoute(to: place) },
+                                onToast: showToast)
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showShare) {
+            if let shareText { ShareSheet(items: [shareText]) }
+        }
+        .task(id: weatherTaskKey) {
+            if let loc = location.location {
+                weather.refresh(coordinate: loc.coordinate)
+            }
+        }
+    }
+
+    private var weatherTaskKey: String {
+        guard let loc = location.location else { return "no-location" }
+        // 坐标约 1 公里粒度变化才触发，服务内部还有 3 公里/30 分钟缓存
+        return "\(Int(loc.coordinate.latitude * 100))_\(Int(loc.coordinate.longitude * 100))"
     }
 
     private func showToast(_ text: String) {
@@ -180,11 +222,19 @@ struct ContentView: View {
                     ? recorder.coordinates
                     : (displayTrack?.points.map { $0.coordinate } ?? []),
                 trackToken: recorder.recording ? "recording" : (displayTrack?.id ?? ""),
-                followUser: route.state == .navigating
+                followUser: route.state == .navigating,
+                parkingPlace: store.parkingRecord?.place,
+                measuring: measuring,
+                measurePoints: measurePoints,
+                onMapTap: { coord in
+                    if measuring { measurePoints.append(coord) }
+                },
+                resetHeadingToken: resetHeadingToken
             )
             .ignoresSafeArea()
 
-            // 顶部：城市胶囊 + 图层菜单 + 定位
+            // 顶部：城市胶囊 + 图层菜单 + 定位，下方限行胶囊和周边分类
+            VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "location.fill").font(.system(size: 13, weight: .bold))
@@ -216,14 +266,63 @@ struct ContentView: View {
                 .buttonStyle(PressStyle())
             }
             .padding(.horizontal, 16)
+
+            if let status = restrictionStatus(settings: store.restriction, plate: store.licensePlate) {
+                RestrictionCapsule(status: status)
+                    .padding(.horizontal, 16)
+            }
+
+            // 周边快捷分类
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 8) {
+                    ForEach(NearbyCategory.all) { category in
+                        Button {
+                            searchNearby(category)
+                        } label: {
+                            HStack(spacing: 5) {
+                                if search.searching, nearbyCategory?.id == category.id {
+                                    ProgressView().scaleEffect(0.75)
+                                } else {
+                                    Image(systemName: category.icon)
+                                        .font(.system(size: 14, weight: .semibold))
+                                }
+                                Text(category.title)
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            .foregroundColor(nearbyCategory?.id == category.id ? .white : KikoTheme.ink)
+                            .padding(.horizontal, 13).frame(height: 38)
+                            .background(
+                                nearbyCategory?.id == category.id
+                                    ? AnyShapeStyle(KikoTheme.primaryGradient)
+                                    : AnyShapeStyle(.ultraThinMaterial),
+                                in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 2)
+            }
+            }
             .padding(.top, 8)
 
-            // 左侧测速 + 右侧功能按钮
+            // 左侧测速/天气/指南针 + 右侧功能按钮
             VStack {
                 HStack(alignment: .top) {
-                    SpeedBadge(speedKmh: location.speedKmh)
-                    Spacer()
                     VStack(spacing: 10) {
+                        SpeedBadge(speedKmh: location.speedKmh, altitude: location.altitude)
+                        WeatherBadge(weather: weather, city: location.city) {
+                            showWeather = true
+                        }
+                        CompassBadge(headingDegrees: location.headingDegrees) {
+                            resetHeadingToken += 1
+                            showToast("地图已朝北")
+                        }
+                    }
+                    Spacer()
+                    VStack(spacing: 8) {
                         sideButton(icon: "star.fill", color: .orange, label: "收藏") {
                             showFavorites = true
                         }
@@ -235,12 +334,28 @@ struct ContentView: View {
                         sideButton(icon: "arrow.down.circle.fill", color: KikoTheme.blue, label: "离线") {
                             showOffline = true
                         }
+                        sideButton(icon: "p.circle.fill",
+                                   color: store.parkingRecord == nil ? KikoTheme.teal : .blue,
+                                   label: "停车") {
+                            showParking = true
+                        }
+                        sideButton(icon: "ruler.fill",
+                                   color: measuring ? .red : KikoTheme.teal,
+                                   label: "测距") {
+                            toggleMeasuring()
+                        }
+                        sideButton(icon: "person.2.fill", color: .pink, label: "家人") {
+                            showFamily = true
+                        }
+                        sideButton(icon: "square.and.arrow.up", color: KikoTheme.blue, label: "分享") {
+                            shareCurrentLocation()
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
                 Spacer()
             }
-            .padding(.top, 66)
+            .padding(.top, 150)
             .padding(.bottom, 104)
 
             // 轨迹记录中 / 查看轨迹提示条
@@ -274,12 +389,13 @@ struct ContentView: View {
             if showSearch { searchPanel }
 
             // 清除搜索标注
-            if !showSearch, !search.results.isEmpty, !route.isActive {
+            if !showSearch, !search.results.isEmpty, !route.isActive, !showNearbyList, !measuring {
                 VStack {
                     Spacer()
                     Button {
                         haptic()
                         search.results = []
+                        nearbyCategory = nil
                     } label: {
                         Text("清除搜索标注（\(search.results.count)）")
                             .font(.system(size: 14, weight: .semibold))
@@ -292,8 +408,19 @@ struct ContentView: View {
                 }
             }
 
-            // 底部卡片：路线面板优先，其次商家详情
-            if route.isActive, !showSearch {
+            // 底部卡片：测距 > 路线 > 商家详情 > 周边列表
+            if measuring, !showSearch {
+                VStack {
+                    Spacer()
+                    MeasurePanel(points: measurePoints,
+                                 onUndo: { if !measurePoints.isEmpty { measurePoints.removeLast() } },
+                                 onClear: { measurePoints = [] },
+                                 onExit: { toggleMeasuring() })
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 96)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if route.isActive, !showSearch {
                 VStack {
                     Spacer()
                     RoutePanel(route: route,
@@ -327,11 +454,133 @@ struct ContentView: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if showNearbyList, !showSearch, !route.isActive, store.selectedPlace == nil, !measuring {
+                VStack {
+                    Spacer()
+                    nearbyListPanel
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 96)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: store.selectedPlace?.id)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: showSearch)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: route.isActive)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: recorder.recording)
+    }
+
+    private var nearbyListPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: nearbyCategory?.icon ?? "mappin.circle.fill")
+                    .foregroundColor(KikoTheme.teal)
+                Text(nearbyCategory.map { "附近\($0.title)" } ?? "附近地点")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(KikoTheme.ink)
+                if search.searching {
+                    ProgressView().scaleEffect(0.8)
+                }
+                Spacer()
+                Button {
+                    haptic()
+                    showNearbyList = false
+                    search.results = []
+                    nearbyCategory = nil
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(PressStyle())
+            }
+            if search.searching {
+                Text("正在找附近的\(nearbyCategory?.title ?? "地点")…")
+                    .font(.system(size: 15)).foregroundColor(.secondary)
+                    .padding(.vertical, 12)
+            } else if let error = search.errorText {
+                Text(error).font(.system(size: 15)).foregroundColor(.secondary)
+                    .padding(.vertical, 12)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(search.results) { place in
+                            Button {
+                                haptic()
+                                store.jump(to: place)
+                            } label: {
+                                HStack(spacing: 11) {
+                                    Image(systemName: "mappin.circle.fill")
+                                        .font(.system(size: 24))
+                                        .foregroundColor(KikoTheme.blue)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(place.name)
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundColor(KikoTheme.ink).lineLimit(1)
+                                        if !place.address.isEmpty {
+                                            Text(place.address)
+                                                .font(.system(size: 13)).foregroundColor(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                    if let dist = distanceText(from: location.location, to: place) {
+                                        Text(dist)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(KikoTheme.teal)
+                                    }
+                                }
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            if place.id != search.results.last?.id {
+                                Divider().padding(.leading, 35)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 250)
+            }
+        }
+        .padding(16)
+        .glassCard(radius: 28)
+    }
+
+    private func searchNearby(_ category: NearbyCategory) {
+        haptic()
+        guard !search.searching else { return }
+        nearbyCategory = category
+        showNearbyList = true
+        store.selectedPlace = nil
+        search.city = location.city
+        // 以当前地图中心为圆心（刚定位时就是你附近，挪过地图就搜挪到的地方）
+        search.searchNearby(category: category, center: region.center,
+                            userLocation: location.location) {}
+    }
+
+    private func toggleMeasuring() {
+        haptic(.medium)
+        measuring.toggle()
+        if measuring {
+            store.selectedPlace = nil
+            showNearbyList = false
+            showToast("测距模式：点地图选点")
+        } else {
+            measurePoints = []
+        }
+    }
+
+    private func shareCurrentLocation() {
+        guard let loc = location.location else {
+            showToast("还没定位到，先开定位")
+            location.request()
+            return
+        }
+        shareText = locationShareText(name: "我的位置",
+                                      address: location.city.map { "\($0)附近" } ?? "",
+                                      coordinate: loc.coordinate)
+        showShare = true
     }
 
     private func sideButton(icon: String, color: Color, label: String,
@@ -345,7 +594,7 @@ struct ContentView: View {
                 Text(label).font(.system(size: 10, weight: .semibold))
             }
             .foregroundColor(color)
-            .frame(width: 50, height: 50)
+            .frame(width: 50, height: 46)
             .glassCard(radius: 18)
         }
         .buttonStyle(PressStyle())
@@ -373,11 +622,22 @@ struct ContentView: View {
                 Label("实时路况", systemImage: "car")
             }
         } label: {
-            Image(systemName: "square.3.layers.3d")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundColor(KikoTheme.teal)
-                .frame(width: 44, height: 44)
-                .glassCard(radius: 22)
+            HStack(spacing: 5) {
+                Image(systemName: "square.3.layers.3d")
+                    .font(.system(size: 17, weight: .semibold))
+                Text(store.style.rawValue)
+                    .font(.system(size: 14, weight: .semibold))
+                if store.showTraffic {
+                    Text("路况")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.orange, in: Capsule())
+                }
+            }
+            .foregroundColor(KikoTheme.teal)
+            .padding(.horizontal, 12).frame(height: 44)
+            .glassCard(radius: 22)
         }
     }
 

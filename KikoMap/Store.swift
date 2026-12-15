@@ -37,6 +37,57 @@ struct TrackRecord: Codable, Identifiable, Equatable {
     var avgSpeedKmh: Double { duration > 0 ? distance / duration * 3.6 : 0 }
 }
 
+
+/// 停车记录：位置 + 时间 + 备注（楼层/车位号）
+struct ParkingRecord: Codable, Equatable {
+    var latitude: Double
+    var longitude: Double
+    var parkedAt: Date
+    var note: String
+    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
+    var place: PlaceItem {
+        PlaceItem(id: "parking-record", name: "我的停车点",
+                  address: note.isEmpty ? "记录的停车位置" : note,
+                  coordinate: coordinate, createdAt: parkedAt, category: "停车")
+    }
+}
+
+/// 限行规则类型
+enum RestrictionRuleType: String, CaseIterable, Codable, Identifiable {
+    case beijingRotation = "工作日尾号轮换（北京式）"
+    case oddEven = "单双号"
+    case custom = "自定义星期"
+    var id: String { rawValue }
+}
+
+/// 限行设置（存 UserDefaults）
+struct RestrictionSettings: Codable, Equatable {
+    var enabled: Bool = false
+    var city: String = ""
+    /// 车牌尾号 0-9，-1 表示未设置
+    var plateTail: Int = -1
+    var ruleType: RestrictionRuleType = .beijingRotation
+    /// 自定义：星期（2=周一 … 6=周五，Calendar weekday）-> 限行尾号列表，key 用字符串方便 Codable
+    var customWeekdayTails: [String: [Int]] = ["2": [1, 6], "3": [2, 7], "4": [3, 8], "5": [4, 9], "6": [5, 0]]
+}
+
+
+/// 家人位置（手动更新的最近位置，非实时共享）
+struct FamilyMember: Codable, Identifiable, Equatable {
+    var id: String = UUID().uuidString
+    var name: String
+    var latitude: Double
+    var longitude: Double
+    var address: String = ""
+    var updatedAt: Date = Date()
+    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
+    var place: PlaceItem {
+        PlaceItem(id: "family-\(id)", name: name,
+                  address: address.isEmpty ? "家人分享的位置" : address,
+                  coordinate: coordinate, createdAt: updatedAt, category: "家人")
+    }
+}
+
 enum MapStyle: String, CaseIterable, Codable {
     case standard = "标准"
     case satellite = "卫星"
@@ -148,6 +199,11 @@ final class AppStore: ObservableObject {
     /// 导航语音标识，空字符串 = 系统默认普通话
     @Published var voiceIdentifier: String { didSet { defaults.set(voiceIdentifier, forKey: "voiceIdentifier") } }
     @Published var speechRate: SpeechRate { didSet { defaults.set(speechRate.rawValue, forKey: "speechRate") } }
+    /// 车牌号（违章查询/限行用，只存本机）
+    @Published var licensePlate: String { didSet { defaults.set(licensePlate, forKey: "licensePlate") } }
+    @Published var parkingRecord: ParkingRecord? { didSet { save(parkingRecord, key: "parkingRecord") } }
+    @Published var restriction: RestrictionSettings { didSet { save(restriction, key: "restrictionSettings") } }
+    @Published var familyMembers: [FamilyMember] { didSet { save(familyMembers, key: "familyMembers") } }
 
     // 地图跳转（不持久化）
     @Published var focusPlace: PlaceItem?
@@ -186,6 +242,19 @@ final class AppStore: ObservableObject {
         theme = ThemeColor(rawValue: defaults.string(forKey: "themeColor") ?? "") ?? .mint
         voiceIdentifier = defaults.string(forKey: "voiceIdentifier") ?? ""
         speechRate = SpeechRate(rawValue: defaults.string(forKey: "speechRate") ?? "") ?? .normal
+        licensePlate = defaults.string(forKey: "licensePlate") ?? ""
+        if let data = defaults.data(forKey: "parkingRecord"),
+           let decoded = try? JSONDecoder().decode(ParkingRecord.self, from: data) {
+            parkingRecord = decoded
+        } else { parkingRecord = nil }
+        if let data = defaults.data(forKey: "restrictionSettings"),
+           let decoded = try? JSONDecoder().decode(RestrictionSettings.self, from: data) {
+            restriction = decoded
+        } else { restriction = RestrictionSettings() }
+        if let data = defaults.data(forKey: "familyMembers"),
+           let decoded = try? JSONDecoder().decode([FamilyMember].self, from: data) {
+            familyMembers = decoded
+        } else { familyMembers = [] }
         if let saved = defaults.object(forKey: "firstUseDate") as? Date {
             firstUseDate = saved
         } else {
@@ -283,6 +352,47 @@ final class AppStore: ObservableObject {
     func removeTrack(_ track: TrackRecord) {
         tracks.removeAll { $0.id == track.id }
     }
+
+
+    // MARK: 停车记录
+    func saveParking(coordinate: CLLocationCoordinate2D, note: String) {
+        parkingRecord = ParkingRecord(latitude: coordinate.latitude,
+                                      longitude: coordinate.longitude,
+                                      parkedAt: Date(),
+                                      note: note.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func updateParkingNote(_ note: String) {
+        guard var record = parkingRecord else { return }
+        record.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        parkingRecord = record
+    }
+
+    func clearParking() { parkingRecord = nil }
+
+    // MARK: 家人位置（手动更新）
+    /// 新增或按名字更新家人位置
+    func upsertFamilyMember(name: String, coordinate: CLLocationCoordinate2D, address: String) {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { return }
+        if let idx = familyMembers.firstIndex(where: { $0.name == cleanName }) {
+            familyMembers[idx].latitude = coordinate.latitude
+            familyMembers[idx].longitude = coordinate.longitude
+            familyMembers[idx].address = address
+            familyMembers[idx].updatedAt = Date()
+            let member = familyMembers.remove(at: idx)
+            familyMembers.insert(member, at: 0)
+        } else {
+            familyMembers.insert(FamilyMember(name: cleanName,
+                                              latitude: coordinate.latitude,
+                                              longitude: coordinate.longitude,
+                                              address: address), at: 0)
+        }
+    }
+
+    func removeFamilyMember(_ member: FamilyMember) {
+        familyMembers.removeAll { $0.id == member.id }
+    }
 }
 
 final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
@@ -291,6 +401,10 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     @Published var authorized: Bool = false
     /// 当前速度 km/h（定位给负值时为 0）
     @Published var speedKmh: Double = 0
+    /// 当前朝向角度 0-360（0=北），nil 表示暂无
+    @Published var headingDegrees: Double?
+    /// 当前海拔（米），nil 表示暂无
+    @Published var altitude: Double?
     /// 每次定位更新的回调（导航推进、轨迹记录用）
     var onLocationUpdate: ((CLLocation) -> Void)?
     private let manager = CLLocationManager()
@@ -319,6 +433,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         case .authorizedWhenInUse, .authorizedAlways:
             authorized = true
             manager.startUpdatingLocation()
+            if CLLocationManager.headingAvailable() { manager.startUpdatingHeading() }
         default:
             authorized = false
         }
@@ -328,6 +443,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways {
             authorized = true
             manager.startUpdatingLocation()
+            if CLLocationManager.headingAvailable() { manager.startUpdatingHeading() }
         } else if manager.authorizationStatus != .notDetermined {
             authorized = false
         }
@@ -340,6 +456,11 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         if abs(kmh - speedKmh) >= 0.5 || (kmh == 0 && speedKmh != 0) {
             speedKmh = kmh
         }
+        if loc.verticalAccuracy >= 0 {
+            if altitude == nil || abs((altitude ?? 0) - loc.altitude) >= 1 {
+                altitude = loc.altitude
+            }
+        }
         onLocationUpdate?(loc)
         if geocodedFor == nil || geocodedFor!.distance(from: loc) > 5000 {
             geocodedFor = loc
@@ -350,4 +471,17 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
             }
         }
     }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        let value = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        guard value >= 0 else { return }
+        if headingDegrees == nil || abs((headingDegrees ?? 0) - value) >= 1 {
+            headingDegrees = value
+        }
+    }
+
+    func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
+        false
+    }
 }
+
